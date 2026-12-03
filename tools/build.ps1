@@ -40,6 +40,8 @@ if (-not (Test-Path $Xex)) { throw "Missing $Xex (extract the package into game\
 if ((Get-FileHash $Xex -Algorithm SHA256).Hash -ne $XexSha256) { throw "Unsupported $Xex (expected SHA-256 $XexSha256)" }
 if (-not (Test-Path (Join-Path $Root 'tools\rexglue\win-amd64\lib\cmake\rexglue'))) { throw 'Missing tools\rexglue (run tools\codegen.ps1 first)' }
 if (-not (Test-Path (Join-Path $Root 'generated\default\sources.cmake'))) { throw 'Missing generated\default (run tools\codegen.ps1 first)' }
+# skip_msr (the manifest) is only safe while every interrupt-disabled site is a lone atomic.
+& (Join-Path $PSScriptRoot 'check-interrupt-atomics.ps1')
 
 $Vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (-not (Test-Path $Vswhere)) { throw 'Visual Studio Installer (vswhere.exe) not found' }

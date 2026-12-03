@@ -9,3 +9,8 @@ out_directory_path = "generated/default"
 includes = ["config/overrides.toml", "config/discovered-functions.toml"]
 setjmp_address = 0x82131CD0
 longjmp_address = 0x82131890
+# mfmsr and mtmsrd become nothing. The game disables interrupts only around 40 lone atomics (lwarx/ldarx, an add or
+# compare, stwcx./stdcx.), and the store-conditional is already a host compare-and-swap. Without this, each of those
+# took one process-wide mutex, so the game's six worker threads queued on it for every job in a busy scene.
+# tools\check-interrupt-atomics.ps1 fails the build if a site ever wraps anything else.
+skip_msr = true
