@@ -1,0 +1,51 @@
+diff --git a/src/kernel/CMakeLists.txt b/src/kernel/CMakeLists.txt
+index 7ee6e19..9c01bbf 100644
+--- a/src/kernel/CMakeLists.txt
++++ b/src/kernel/CMakeLists.txt
+@@ -62,7 +62,7 @@ foreach (kernel_target rexkernel-objects rexkernel)
+   endif ()
+ 
+   if (WIN32)
+-    target_link_libraries(${kernel_target} PRIVATE ws2_32 winmm)
++    target_link_libraries(${kernel_target} PRIVATE ws2_32 winmm synchronization)
+     target_compile_definitions(${kernel_target} PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+   endif ()
+ endforeach ()
+diff --git a/src/kernel/title_context.cpp b/src/kernel/title_context.cpp
+index d0268a3..d2315cc 100644
+--- a/src/kernel/title_context.cpp
++++ b/src/kernel/title_context.cpp
+@@ -18,6 +18,15 @@
+ #include <rex/utility.h>
+ #include "kernel/title_state.h"
+ 
++#if defined(_WIN32)
++#include <windows.h>
++#elif defined(__linux__)
++#include <climits>
++#include <linux/futex.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++#endif
++
+ namespace rex::kernel {
+ 
+ namespace {
+@@ -140,8 +149,15 @@ Result<void> TitleContext::StoreRelease32(u32 address, u32 value) {
+   if (!InPhysical(address, sizeof(u32))) {
+     return std::unexpected(OutOfRange());
+   }
+-  StateOf(runtime_).GetAddressSpace()->TranslatePhysical<be_u32*>(address)->Store(
+-      value, std::memory_order_release);
++  be_u32* word = StateOf(runtime_).GetAddressSpace()->TranslatePhysical<be_u32*>(address);
++  word->Store(value, std::memory_order_release);
++  // PC Plus: wake host threads blocked on this word (a title waiting on a GPU fence with WaitOnAddress or a futex
++  // instead of spinning). Nothing waits on most words, and then the wake costs almost nothing.
++#if defined(_WIN32)
++  WakeByAddressAll(word);
++#elif defined(__linux__)
++  syscall(SYS_futex, word, FUTEX_WAKE_PRIVATE, INT_MAX, nullptr, nullptr, 0);
++#endif
+   return {};
+ }
+ 

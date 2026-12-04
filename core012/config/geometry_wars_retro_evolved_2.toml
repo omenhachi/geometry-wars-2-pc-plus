@@ -1,0 +1,20 @@
+# Geometry Wars: Retro Evolved 2 PC Plus, Experimental build (ReXGlue 0.12): the shipped defaults, in 0.12's names.
+# The main game's settings (..\user_data\settings.toml) are read after this file, then this build's own changes
+# (user_data\settings-experimental.toml). The app sets the full-game licence itself.
+
+[ui]
+fullscreen = false
+monitor = 0
+window_width = 1280
+window_height = 720
+
+[hid]
+mnk_mode = true
+keybind_x = "H"
+keybind_y = "L"
+
+[apu]
+max_queued_frames = 16
+
+[gpu.d3d12]
+draw_resolution_scaled_texture_offsets = false
