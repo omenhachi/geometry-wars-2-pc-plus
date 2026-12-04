@@ -45,3 +45,8 @@ cmake-build-*/
 
 # Python
 __pycache__/
+
+# PC Plus 2.0's engine: code generated from the game, its build output, and the Classic build folder
+/core012/generated/
+/core012/out/
+/build010/
