@@ -161,6 +161,9 @@ void ObservePlayer(float x, float y);
 // The gameplay camera's projection, once the game has built one. Any thread.
 std::optional<Mat4> GameplayProjection();
 
+// Whether a round is being played (the ship was seen in the last moment). Any thread.
+bool InRound();
+
 // Whether the mouse aimed and fired in the last minute: what a run that just ended was played with. Any thread.
 bool MouseAimedRecently();
 
@@ -183,3 +186,8 @@ void CreateMouseAim(rex::ui::ImGuiDrawer* drawer);
 bool AimHidesCursor();
 
 }  // namespace gw2
+
+namespace gw2::aim {
+// Holds these pad buttons (XINPUT bits) on the first pad for a few frames, as Escape does.
+void PulseButtons(uint16_t buttons);
+}  // namespace gw2::aim

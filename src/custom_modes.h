@@ -26,7 +26,8 @@ namespace gw2::custom_modes {
 
 inline constexpr char kModeFile[] = "mode.toml";
 
-void SetFolders(std::filesystem::path built_in, std::filesystem::path user);
+// `shared`, when set, is another folder of modes shown read only; nothing is ever written there.
+void SetFolders(std::filesystem::path built_in, std::filesystem::path user, std::filesystem::path shared = {});
 std::filesystem::path UserFolder();
 
 struct Entry {

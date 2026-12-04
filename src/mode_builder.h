@@ -28,6 +28,7 @@ struct Outcome {
   std::optional<custom_mode::Mode> mode;  // kPlay: the mode to play
   std::string folder;                      // the builder file now holding it, if any
   std::string message;                     // for the list (kBack)
+  bool open_mods = false;                  // Y: open the mods folder (kStay)
 };
 
 class Screen {
@@ -41,6 +42,8 @@ class Screen {
   // Draws the screen and reads typing; the mouse can pick a row and change it.
   Outcome Draw(ImGuiIO& io, bool keyboard);
   bool Typing() const { return typing_; }
+  // A line in the builder's own message place.
+  void Say(std::string text) { message_ = std::move(text); }
   void SetTab(Tab tab);
   const std::string& folder() const { return folder_; }
 

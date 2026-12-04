@@ -227,6 +227,13 @@ REX_HOOK_RAW(__imp__XamInputGetState) {
   }
 }
 
+namespace gw2::aim {
+void PulseButtons(uint16_t buttons) {
+  g_pulse_buttons.store(buttons, std::memory_order_relaxed);
+  g_pulse_until.store(Ticks(Clock::now() + kPulseLength), std::memory_order_relaxed);
+}
+}  // namespace gw2::aim
+
 namespace gw2 {
 namespace {
 
@@ -637,6 +644,11 @@ class MouseAimOverlay final : public rex::ui::ImGuiDialog {
 
 void CreateMouseAim(rex::ui::ImGuiDrawer* drawer) {
   new MouseAimOverlay(drawer);  // retained by the drawer for the session
+}
+
+bool aim::InRound() {
+  std::lock_guard lock(aim::g_mutex);
+  return Clock::now() - aim::g_state.player_seen <= aim::kRoundTimeout;
 }
 
 bool AimHidesCursor() {

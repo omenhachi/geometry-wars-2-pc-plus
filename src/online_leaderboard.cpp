@@ -43,6 +43,11 @@
 #include <winhttp.h>
 #endif
 
+// Testing only: a local leaderboard server in place of the real one. Only http://127.0.0.1 is taken, so the setting can
+// never send a token anywhere else.
+REXCVAR_DEFINE_STRING(gw2_test_online_server, "", "Geometry Wars",
+                      "Testing: a local leaderboard server (http://127.0.0.1:<port>) in place of the real one");
+
 // The SDK's XamUserGetName body, exported by rexruntime.dll. The SDK has no header for it.
 namespace rex::kernel::xam {
 
@@ -61,6 +66,8 @@ std::mutex g_mutex;
 std::filesystem::path g_token_file;  // guarded by g_mutex
 std::string g_token;                 // guarded by g_mutex; created on first use
 uint64_t g_local_xuid = 0;
+std::filesystem::path g_own_folder;  // the players-around-you cache and the shared-replay notice
+std::string g_build;                 // sent with each score; empty for the main game
 // Every view's board for the players around you, fetched in the background (under g_mutex).
 constexpr uint32_t kViews = boards::kBoards;
 std::array<std::optional<live::StatsView>, kViews> g_nearby;
@@ -69,9 +76,9 @@ std::atomic<bool> g_nearby_fetching{false};
 std::array<std::vector<std::pair<uint64_t, std::string>>, kViews> g_replay_rows;  // guarded by g_mutex
 std::atomic<bool> g_nearby_fresh{false};  // fetched since this start
 
-// Next to the token, in the player's user data.
+// In the player's user data, next to the token.
 std::filesystem::path NearbyFile() {
-  return g_token_file.parent_path() / "nearby.txt";
+  return g_own_folder / "nearby.txt";
 }
 std::atomic<bool> g_warned{false};
 
@@ -97,10 +104,19 @@ std::wstring Widen(std::string_view text) {
   return std::wstring(text.begin(), text.end());  // the URLs and methods here are ASCII
 }
 
+std::string ServerUrl() {
+  const std::string test = REXCVAR_GET(gw2_test_online_server);
+  return test.starts_with("http://127.0.0.1:") ? test : std::string(kServerUrl);
+}
+
+bool ValidToken(const std::string& token) {
+  return token.size() == 64 && token.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
 #if defined(_WIN32)
 Response Send(const char* method, const std::string& path, const std::string& body, const SendOptions& options = {}) {
   Response response;
-  const std::wstring url = Widen(std::string(kServerUrl) + path);
+  const std::wstring url = Widen(ServerUrl() + path);
   URL_COMPONENTS parts{};
   parts.dwStructSize = sizeof(parts);
   wchar_t host[256] = {};
@@ -122,7 +138,8 @@ Response Send(const char* method, const std::string& path, const std::string& bo
   if (HINTERNET connection = WinHttpConnect(session, host, parts.nPort, 0)) {
     const std::wstring verb = Widen(method);
     if (HINTERNET request = WinHttpOpenRequest(connection, verb.c_str(), object.c_str(), nullptr, WINHTTP_NO_REFERER,
-                                               WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)) {
+                                               WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                               url.starts_with(L"https://") ? WINHTTP_FLAG_SECURE : 0)) {
       const std::wstring headers =
           (body.empty() ? std::wstring() : L"Content-Type: " + options.content_type + L"\r\n") + options.headers;
       DWORD status = 0;
@@ -178,7 +195,7 @@ std::string Token() {
   std::ifstream in(g_token_file);
   std::string saved;
   std::getline(in, saved);
-  if (saved.size() == 64 && saved.find_first_not_of("0123456789abcdef") == std::string::npos) {
+  if (ValidToken(saved)) {
     g_token = saved;
     return g_token;
   }
@@ -210,6 +227,11 @@ std::string PlayerName() {
   return ValidName(rex::cvar::GetFlagByName(kPlayerNameKey));
 }
 
+std::string Build() {
+  std::lock_guard lock(g_mutex);
+  return g_build;
+}
+
 // What the run was aimed with, so the boards can be split later: the mouse if it aimed recently, the keyboard if it
 // was the last thing used, otherwise a controller.
 const char* InputUsed() {
@@ -224,9 +246,9 @@ void WarnOnce(const std::string& what) {
   }
 }
 
-// Kept beside the token once a replay has been shared: the notice is shown once, ever.
+// Kept in the player's own user data once a replay has been shared: the notice is shown once, ever (per build).
 std::filesystem::path SharedNoticeFile() {
-  return g_token_file.parent_path() / "replay-shared.txt";
+  return g_own_folder / "replay-shared.txt";
 }
 std::atomic<bool> g_notice_pending{false};
 std::atomic<bool> g_asked_for_wanted{false};
@@ -292,16 +314,30 @@ void ShareWantedReplays() {
 
 }  // namespace
 
-void Configure(std::filesystem::path token_file, uint64_t local_xuid) {
-  std::lock_guard lock(g_mutex);
-  g_token_file = std::move(token_file);
-  g_local_xuid = local_xuid;
+namespace {
+// The players around you as last saved, from the player's own folder (under g_mutex).
+void LoadNearbyLocked() {
+  for (auto& board : g_nearby) board.reset();
   std::ifstream in(NearbyFile(), std::ios::binary);
   const std::string saved{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
   for (live::StatsView& board : ParseNearby(saved)) {
     const uint32_t view = board.id;
     if (view < kViews) g_nearby[view] = std::move(board);
   }
+}
+}  // namespace
+
+void Configure(std::filesystem::path token_file, uint64_t local_xuid) {
+  std::lock_guard lock(g_mutex);
+  g_token_file = std::move(token_file);
+  g_own_folder = g_token_file.parent_path();
+  g_local_xuid = local_xuid;
+  LoadNearbyLocked();
+}
+
+void SetBuild(std::string build) {
+  std::lock_guard lock(g_mutex);
+  g_build = std::move(build);
 }
 
 bool Enabled() {
@@ -318,7 +354,7 @@ std::string Describe() {
 #else
   if (!REXCVAR_GET(gw2_online_leaderboards)) return "Off";
   return PlayerName().empty() ? "On, but no valid player name, so scores stay local"
-                              : "On as \"" + PlayerName() + "\" (" + std::string(kServerUrl) + ")";
+                              : "On as \"" + PlayerName() + "\" (" + ServerUrl() + ")";
 #endif
 }
 
@@ -336,7 +372,8 @@ void SubmitScore(uint32_t view, int64_t score) {
   }
   const std::string body = std::string("{\"token\":\"") + Token() + "\",\"name\":\"" + PlayerName() +
                            "\",\"mode\":" + std::to_string(view) + ",\"score\":" + std::to_string(score) +
-                           ",\"input\":\"" + InputUsed() + "\",\"version\":\"" + PortVersion() + "\"}";
+                           ",\"input\":\"" + InputUsed() + "\",\"version\":\"" + PortVersion() + "\"" +
+                           (Build().empty() ? std::string() : ",\"build\":\"" + Build() + "\"") + "}";
   std::thread([body, view, score] {
     const Response response = Send("POST", "/v1/scores", body);
     if (response.status == 200) {
@@ -406,6 +443,25 @@ std::optional<live::StatsView> NearbyBoard(uint32_t view) {
   if (!g_nearby_fresh) RefreshNearby();
   std::lock_guard lock(g_mutex);
   return g_nearby[view];
+}
+
+bool RefreshingNearby() {
+  return g_nearby_fetching.load();
+}
+
+std::optional<BoardPlace> PlaceOn(uint32_t view) {
+  if (view >= kViews || !Enabled()) return std::nullopt;
+  std::lock_guard lock(g_mutex);
+  if (!g_nearby[view]) return std::nullopt;
+  BoardPlace place;
+  place.total = g_nearby[view]->total_rows;
+  for (const live::StatsRow& row : g_nearby[view]->rows) {
+    if (row.xuid == g_local_xuid) {
+      place.rank = row.rank;
+      break;
+    }
+  }
+  return place;
 }
 
 void RefreshNearby() {

@@ -116,6 +116,7 @@ struct Touched {
 struct State {
   std::filesystem::path built_in;
   std::filesystem::path user;
+  std::filesystem::path shared;  // read only: another copy's modes (the Experimental build reads the main game's)
   std::optional<rules::Mode> requested;
   std::optional<uint32_t> requested_board;
   std::optional<Current> active;
@@ -333,10 +334,11 @@ bool BackToList(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace detail
 
-void SetFolders(std::filesystem::path built_in, std::filesystem::path user) {
+void SetFolders(std::filesystem::path built_in, std::filesystem::path user, std::filesystem::path shared) {
   std::lock_guard lock(g_mutex);
   g_state.built_in = std::move(built_in);
   g_state.user = std::move(user);
+  g_state.shared = std::move(shared);
 }
 
 std::filesystem::path UserFolder() {
@@ -345,15 +347,26 @@ std::filesystem::path UserFolder() {
 }
 
 std::vector<Entry> Scan() {
-  std::filesystem::path built_in, user;
+  std::filesystem::path built_in, user, shared;
   {
     std::lock_guard lock(g_mutex);
     built_in = g_state.built_in;
     user = g_state.user;
+    shared = g_state.shared;
   }
   const auto bests = ReadBests(user);
   std::vector<Entry> entries;
   ScanFolder(user, false, bests, entries);
+  // The shared folder's modes, read only like the examples (Copy and edit saves to the player's own folder); one the
+  // player's folder also has is left out, so an edited copy takes its place.
+  if (!shared.empty() && shared != user) {
+    std::vector<Entry> others;
+    ScanFolder(shared, true, bests, others);
+    for (Entry& e : others) {
+      const bool clash = std::any_of(entries.begin(), entries.end(), [&](const Entry& own) { return own.folder == e.folder; });
+      if (!clash) entries.push_back(std::move(e));
+    }
+  }
   entries.push_back(PracticeEntry(PracticeLevel()));
   ScanFolder(built_in, true, bests, entries);
   return entries;

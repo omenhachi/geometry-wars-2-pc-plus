@@ -21,6 +21,7 @@
 
 #include "custom_modes_menu.h"
 #include "demo.h"
+#include "engine_choice.h"
 #include "guest_memory.h"
 #include "line_font.h"
 #include "master_page.h"
@@ -136,6 +137,7 @@ class Panels final : public rex::ui::ImGuiDialog {
 
  protected:
   void OnDraw(ImGuiIO& io) override {
+    if (master_page::OnMainMenu()) engine_choice::OnMainMenu();  // 2.0 started: its start marker goes
     if (!MenuShows()) return;
     int side, index;
     {

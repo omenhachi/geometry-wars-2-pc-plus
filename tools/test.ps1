@@ -175,8 +175,21 @@ foreach ($case in $ReleaseCases.Keys) {
     $stage = Join-Path $StageRoot ($case -replace '\W', '_')
     New-Item -ItemType Directory -Force (Join-Path $stage 'licenses') | Out-Null
     foreach ($leaf in 'geometry_wars_retro_evolved_2.exe', 'trg-updater.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'geometry_wars_retro_evolved_2.toml', 'README.txt', 'LICENSE',
-        'licenses\ReXGlue-LICENSE.txt', 'licenses\THIRD-PARTY-LICENSES.txt', 'assets\launcher\header-art.png') {
+        'licenses\ReXGlue-LICENSE.txt', 'licenses\THIRD-PARTY-LICENSES.txt', 'assets\launcher\header-art.png',
+        # PC Plus 2.0's engine, as package-release.ps1 lists it.
+        'experimental\geometry_wars_retro_evolved_2.exe', 'experimental\geometry_wars_retro_evolved_2.toml', 'experimental\SDL3.dll',
+        'experimental\rexapp.dll', 'experimental\rexapu.dll', 'experimental\rexapu-sdl3.dll', 'experimental\rexbase.dll',
+        'experimental\rexfilesystem.dll', 'experimental\rexgpu.dll', 'experimental\rexgpu-xenos-d3d12.dll', 'experimental\rexhid.dll',
+        'experimental\rexhid-sdl3.dll', 'experimental\rexkernel.dll', 'experimental\rexppc.dll', 'experimental\rexui.dll',
+        'experimental\rexui-sdl3.dll', 'experimental\rexxam.dll', 'experimental\rexxbdm.dll',
+        'assets\controls\controller_kbm.tga', 'assets\benchmark\benchmark.gw2demo') {
         $file = Join-Path $stage $leaf
+        New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null
+        Set-Content -LiteralPath $file -Value 'placeholder'
+    }
+    # The example custom modes, each a folder with one mode.toml, as package-release.ps1 finds them.
+    foreach ($mode in Get-ChildItem -LiteralPath (Join-Path $Root 'assets\modes') -Directory) {
+        $file = Join-Path $stage "assets\modes\$($mode.Name)\mode.toml"
         New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null
         Set-Content -LiteralPath $file -Value 'placeholder'
     }

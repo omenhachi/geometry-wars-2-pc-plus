@@ -14,6 +14,7 @@
 #include <toml++/toml.hpp>
 
 #include "cheats.h"
+#include "engine_choice.h"
 #include "internal_render_scale.h"
 #include "keybinds.h"
 #include "launcher_platform.h"
@@ -26,6 +27,7 @@ namespace {
 std::vector<ManagedSetting> BuildManagedSettings() {
   std::vector<ManagedSetting> settings = {
       {kShowLauncherKey, ValueKind::kBool},
+      {engine_choice::kClassicEngineKey, ValueKind::kBool},
       {kFullscreenKey, ValueKind::kBool},
       {kWindowWidthKey, ValueKind::kInt},
       {kWindowHeightKey, ValueKind::kInt},

@@ -36,6 +36,8 @@ void CreateOverlay(rex::ui::ImGuiDrawer* drawer);
 
 // The main menu is showing, in the menus (main_menu_panels.h).
 bool OnMainMenu();
+// The Single Player screen shows (any thread).
+bool OnSinglePlayer();
 
 // The screen switch (sub_8208FFF0), from its hook.
 void OnScreenSwitch(uint32_t screen);

@@ -5,7 +5,9 @@
 // and nothing reaches the menu behind.
 //
 // Newest first, on an All tab with the cursor on the top row: Enter or A watches, nothing to decide. Y stars a replay,
-// which keeps it; X asks once, then deletes. Nothing counts replays or asks for tidying.
+// which keeps it; X asks once, then deletes. Nothing counts replays or asks for tidying. Right makes a video of a replay
+// in the background (video_export_job.h), one at a time: Right again on it cancels, and once it's ready, opens its
+// folder.
 //
 // With the online boards on, the last tab, Online, lists a board's top 50 (online_leaderboard.h). It opens on the board
 // of the mode tab last looked at, with the cursor on the run just above yours when there is one to watch. LB and RB (1
@@ -45,7 +47,10 @@
 #include "line_font.h"
 #include "neon_ui.h"
 #include "online_leaderboard.h"
+#include "replays_board.h"
 #include "replays_menu_rules.h"
+#include "video_export_job.h"
+#include "aim_camera.h"
 
 namespace gw2::replays_menu {
 namespace {
@@ -53,6 +58,7 @@ namespace {
 using namespace gw2::neon;
 namespace library = gw2::demo_library;
 namespace custom_mode = gw2::custom_mode;
+namespace video = gw2::video_export::job;
 
 constexpr uint32_t kGamepadOffset = 4;      // XINPUT_STATE: packet number, then the gamepad
 constexpr uint32_t kGamepadSize = 12;
@@ -195,7 +201,19 @@ class ReplaysMenu final : public rex::ui::ImGuiDialog {
     }
     if (opened) Reload(true);
     for (const Action action : actions) Apply(action);
+    // As the game's leaderboard screen (replays_board.h): its presses, then what it shows.
+    for (const auto& [press, row] : replays_board::TakePresses(replays_board::Owner::kReplays)) ApplyBoard(press, row);
     TakeDownload();
+    FollowVideo();
+    if (replays_board::Active(replays_board::Owner::kReplays)) {
+      // 4: a delete asked on one row is forgotten once the screen moves to another
+      if (const int selected = replays_board::Selected(); selected != board_selected_) {
+        if (board_selected_ >= 0 && confirm_delete_) confirm_delete_ = false;
+        board_selected_ = selected;
+      }
+      if (!message_.empty()) Say(false, std::exchange(message_, std::string()));
+      replays_board::Publish(replays_board::Owner::kReplays, BoardView());
+    }
     {
       std::lock_guard lock(g_mutex);
       open = g_input.open();
@@ -232,6 +250,100 @@ class ReplaysMenu final : public rex::ui::ImGuiDialog {
 
   bool OnOnline() const { return tab_ == kOnlineTab; }
 
+  // The video being made, as of this frame; a note over the game when one finishes while the list is closed.
+  void FollowVideo() {
+    if (!video::Available()) return;
+    const video::Kind was = video_.kind;
+    video_ = video::Poll();
+    const bool busy = was == video::Kind::kStarting || was == video::Kind::kRecording;
+    if (busy && video_.kind != was && video_.kind != video::Kind::kRecording && video_.kind != video::Kind::kCancelled) {
+      video_note_ = video_.kind == video::Kind::kFailed ? "The video couldn't be made." : "Your video is ready in your Videos folder.";
+    }
+    if (video_note_.empty() || gw2::aim::InRound()) return;  // never over a run: it waits for the menus
+    bool open = false;
+    {
+      std::lock_guard lock(g_mutex);
+      open = g_input.open();
+    }
+    if (!open) {  // when the list is open, its own line says so
+      Say(false, video_note_);
+      REXLOG_INFO("Video export: note shown, {}", video_note_);
+    }
+    video_note_.clear();
+  }
+
+  bool VideoBusy() const { return video_.kind == video::Kind::kStarting || video_.kind == video::Kind::kRecording; }
+
+  // What the row of the replay being made (or just made) says in place of its date.
+  std::string VideoLabel() const {
+    switch (video_.kind) {
+      case video::Kind::kStarting:
+        return "Video...";
+      case video::Kind::kRecording:
+        return "Video";  // and a bar after it (the line font has no percent sign)
+      case video::Kind::kDone:
+      case video::Kind::kOutOfStep:
+        return "Video ready";
+      case video::Kind::kFailed:
+        return "No video";
+      default:
+        return {};
+    }
+  }
+
+  // The list's line about the video, when the cursor is on its replay.
+  std::string VideoLine() const {
+    switch (video_.kind) {
+      case video::Kind::kStarting:
+        return "Getting the video ready...  Right cancels";
+      case video::Kind::kRecording:
+        return "Making a video, about " + Clock2(std::max(1.0f, video_.seconds_left)) + " left  Right cancels";
+      case video::Kind::kDone:
+        return "Saved in your Videos folder  Right shows it";
+      case video::Kind::kOutOfStep:
+        return "Saved, though the replay went out of step  Right shows it";
+      case video::Kind::kFailed:
+        return "The video couldn't be made";
+      default:
+        return {};
+    }
+  }
+
+  // Right on a replay: make its video, or cancel it, or show the finished one.
+  void Video(const library::Entry& e) {
+    if (!video::Available()) return;
+    if (video_.replay == e.file && VideoBusy()) {
+      video::Cancel();
+      video_ = video::Poll();
+      message_ = "Video cancelled";
+      return;
+    }
+    if (video_.replay == e.file && (video_.kind == video::Kind::kDone || video_.kind == video::Kind::kOutOfStep)) {
+      video::ShowVideo();
+      return;
+    }
+    if (VideoBusy()) {
+      message_ = "One video at a time";
+      return;
+    }
+    const std::string mode = e.custom_name.empty() ? std::string(ModeName(e.mode)) : e.custom_name;
+    const auto custom = e.custom_name.empty() ? std::nullopt : custom_mode::Read(e.custom_rules);
+    const std::string score = custom ? custom_modes::ScoreText(*custom, e.score) : Grouped(int64_t(e.score));
+    const std::time_t t = std::time_t(e.recorded_at);
+    std::tm local{};
+#if defined(_WIN32)
+    localtime_s(&local, &t);
+#else
+    localtime_r(&t, &local);
+#endif
+    char date[32];
+    std::strftime(date, sizeof(date), "%Y-%m-%d %H.%M", &local);
+    message_ = video::Start(demo::Folder(), e.file, "Geometry Wars 2 " + mode + " " + score + " " + date)
+                   ? std::string()
+                   : "The video couldn't be started";
+    video_ = video::Poll();
+  }
+
   // The Online tab's rows for the board shown, as last fetched.
   std::vector<online::TopRun> Runs() const {
     std::lock_guard lock(g_online_mutex);
@@ -241,6 +353,7 @@ class ReplaysMenu final : public rex::ui::ImGuiDialog {
   // A board shown afresh: fetched if it is old, the cursor on the run just above yours once it is in.
   void ShowBoard(uint32_t board) {
     board_ = board;
+    pending_select_ = 0;
     cursor_ = 0;
     first_ = 0;
     place_cursor_ = true;
@@ -268,7 +381,11 @@ class ReplaysMenu final : public rex::ui::ImGuiDialog {
       return;
     }
     if (!bytes) return;
+    if (std::exchange(download_unwanted_, false)) return;  // Back was pressed while it came
     const demo::WatchResult result = demo::Watch(*bytes);
+    if (result == demo::WatchResult::kStarted && replays_board::Showing(replays_board::Owner::kReplays) && OnOnline()) {
+      replays_board::ReturnAfterReplay(cursor_);
+    }
     if (result == demo::WatchResult::kStarted) {
       std::lock_guard lock(g_mutex);
       g_input.SetOpen(false);
@@ -385,8 +502,10 @@ class ReplaysMenu final : public rex::ui::ImGuiDialog {
         Reopen();
         break;
       }
-      case Action::kLeft:
       case Action::kRight:
+        if (!shown.empty()) Video(*shown[cursor_]);
+        break;
+      case Action::kLeft:
       case Action::kClose:
       case Action::kNone:
         break;
@@ -431,7 +550,188 @@ class ReplaysMenu final : public rex::ui::ImGuiDialog {
     }
   }
 
+  // A press on the game's leaderboard screen showing the list, on row `row` from the top.
+  void ApplyBoard(replays_board::Press press, int row) {
+    using replays_board::Press;
+    if (press != Press::kDelete) confirm_delete_ = false;
+    switch (press) {
+      case Press::kClosed:  // kept while a replay from it plays: it comes back on the same row
+        board_selected_ = -1;
+        if (!replays_board::ReturnPending()) {
+          tab_ = -1;
+          cursor_ = 0;
+          std::lock_guard lock(g_online_mutex);
+          download_unwanted_ = !g_downloading.empty();  // left while it downloads: it never starts
+        }
+        break;
+      case Press::kSwitch:  // the screen's filter: your replays, or the online boards
+        if (OnOnline()) {
+          tab_ = -1;
+          cursor_ = 0;
+          Reload(false);
+          pending_select_ = 0;
+        } else if (online::Enabled()) {
+          const int from = tab_;
+          tab_ = kOnlineTab;
+          ShowBoard(from >= 0 ? uint32_t(from) : board_);
+        } else {
+          Say(false, "Online leaderboards are off in the launcher.");
+        }
+        break;
+      case Press::kPrevious:
+      case Press::kNext: {
+        const bool next = press == Press::kNext;
+        if (OnOnline()) {
+          ShowBoard(StepBoard(board_, next ? 1 : -1));
+          break;
+        }
+        // All, each mode with a replay, then the online boards (from the mode last looked at).
+        const auto tabs = Tabs();
+        const auto at = std::find(tabs.begin(), tabs.end(), tab_);
+        int index = at == tabs.end() ? 0 : int(at - tabs.begin());
+        index = (index + (next ? 1 : int(tabs.size()) - 1)) % int(tabs.size());
+        const int from = tab_;
+        tab_ = tabs[size_t(index)];
+        cursor_ = 0;
+        pending_select_ = 0;
+        if (OnOnline()) ShowBoard(from >= 0 ? uint32_t(from) : board_);
+        break;
+      }
+      case Press::kWatch:
+        cursor_ = row;
+        if (OnOnline()) {
+          download_unwanted_ = false;
+          Apply(Action::kWatch);  // downloaded first: TakeDownload starts it
+          break;
+        }
+        if (const auto shown = Shown(); row >= 0 && row < int(shown.size())) {
+          const demo::WatchResult result = demo::Watch(demo::Folder() / shown[size_t(row)]->file);
+          if (result == demo::WatchResult::kStarted) {
+            replays_board::ReturnAfterReplay(row);
+          } else {
+            Say(false, WatchMessage(result));
+          }
+        }
+        break;
+      case Press::kStar:
+        if (OnOnline()) break;
+        cursor_ = row;
+        Apply(Action::kStar);
+        break;
+      case Press::kDelete:  // asks on the row, then deletes on a second press there; online, back to your replays
+        if (OnOnline()) {
+          tab_ = -1;
+          cursor_ = 0;
+          Reload(false);
+          pending_select_ = 0;
+          break;
+        }
+        if (!confirm_delete_ || cursor_ != row) {
+          cursor_ = row;
+          confirm_delete_ = true;
+          break;
+        }
+        Apply(Action::kDelete);
+        break;
+      case Press::kRight:  // a video
+        if (OnOnline()) break;
+        cursor_ = row;
+        Apply(Action::kRight);
+        break;
+    }
+  }
+
+  // What the game's leaderboard screen shows: the tab after the title, a row per replay (or per run online), and what
+  // it says with none.
+  replays_board::View BoardView() {
+    replays_board::View view;
+    view.title = "Watch Replays";
+    if (OnOnline()) {
+      std::vector<online::TopRun> runs;
+      bool loading = false, failed = false;
+      std::string downloading;
+      {
+        std::lock_guard lock(g_online_mutex);
+        const OnlineBoard& b = g_boards[board_];
+        runs = b.runs.value_or(std::vector<online::TopRun>{});
+        loading = b.loading;
+        failed = b.failed && !b.runs;
+        downloading = g_downloading;
+      }
+      if (place_cursor_ && !loading) {
+        // Opened on the run just above yours when it can be watched, the one to beat; otherwise the top.
+        const int above = JustAbove(runs);
+        cursor_ = above >= 0 && !runs[size_t(above)].game.empty() ? above : 0;
+        place_cursor_ = false;
+        pending_select_ = cursor_;
+      }
+      view.filter = std::string("Online: ") + BoardName(board_);
+      const int above = JustAbove(runs);
+      for (size_t i = 0; i < runs.size(); ++i) {
+        const online::TopRun& run = runs[i];
+        std::string name = run.name;
+        if (run.mine) name += " - You";
+        else if (int(i) == above) name += " - Just above you";
+        if (run.id == downloading) name = "Downloading... " + name;  // first, so a long name never hides it
+        else if (run.game.empty()) name += " - no replay";
+        view.rows.push_back({run.rank, run.score, std::move(name)});
+      }
+      view.empty = loading  ? "Fetching the board..."
+                   : failed ? "The online boards can't be reached right now."
+                            : "Nobody has a score on this board yet.";
+    } else {
+      view.filter = tab_ < 0 ? "All" : ModeName(uint32_t(tab_));
+      const auto shown = Shown();
+      for (size_t i = 0; i < shown.size(); ++i) {
+        const library::Entry& e = *shown[i];
+        std::string name;
+        if (confirm_delete_ && int(i) == cursor_) {
+          name = std::string("Delete this replay? Press ") + DeleteKey() + " again";
+        } else {
+          if (e.starred) name += "* ";
+          const bool video = e.file == video_.replay && !VideoLabel().empty();
+          if (video) {  // first, so a long custom mode's name never hides it
+            name += (video_.kind == video::Kind::kRecording
+                         ? "Video, " + Clock2(std::max(1.0f, video_.seconds_left)) + " left"
+                         : VideoLabel()) +
+                    " - ";
+          }
+          name += e.custom_name.empty() ? std::string(ModeName(e.mode)) : e.custom_name;
+          const auto custom = e.custom_name.empty() ? std::nullopt : custom_mode::Read(e.custom_rules);
+          // A custom score that reads differently (a time, say) is said in the row too: the score column is a number.
+          if (custom && custom_modes::ScoreText(*custom, e.score) != Grouped(int64_t(e.score))) {
+            name += " - " + custom_modes::ScoreText(*custom, e.score);
+          }
+          if (!video) name += " - " + When(e.recorded_at);
+          name += " - " + Clock2(float(e.ticks) / 60.0f);
+        }
+        view.rows.push_back({uint32_t(i + 1), int64_t(e.score), std::move(name)});
+      }
+      view.empty = entries_.empty() ? "No replays yet. Finish a run and it'll be waiting here."
+                                    : "No replays in this mode yet.";
+    }
+    using replays_board::Glyph;
+    const bool keys = KeyboardMode();
+    const std::string shoulders = keys ? KeyFor("keybind_left_shoulder", "1") + " " + KeyFor("keybind_right_shoulder", "3")
+                                       : std::string("LB RB");
+    view.prompts.push_back({Glyph::kUpDown, "", "Navigate"});
+    view.prompts.push_back({Glyph::kA, "", "Watch"});
+    if (OnOnline()) {
+      view.prompts.push_back({Glyph::kKeys, shoulders, "Board"});
+      view.prompts.push_back({Glyph::kX, "", "My Replays"});
+    } else {
+      view.prompts.push_back({Glyph::kY, "", "Star"});
+      view.prompts.push_back({Glyph::kX, "", "Delete"});
+      if (video::Available()) view.prompts.push_back({Glyph::kRight, "", "Video"});
+      view.prompts.push_back({Glyph::kKeys, shoulders, "Mode"});
+    }
+    view.prompts.push_back({Glyph::kB, "", "Back"});
+    view.select = std::exchange(pending_select_, -1);
+    return view;
+  }
+
   void Reopen() {
+    if (replays_board::Showing(replays_board::Owner::kReplays)) return;  // the game's screen stays as it is
     std::lock_guard lock(g_mutex);
     g_input.SetOpen(true);
   }
@@ -527,8 +827,16 @@ class ReplaysMenu final : public rex::ui::ImGuiDialog {
       const float score_right = left + (right - left) * 0.58f;
       line_font::GameText(draw, ImVec2(score_right - line_font::GameWidth(score, text), mid - text * 0.5f), text, score, white,
                       row_thin);
-      line_font::GameText(draw, ImVec2(left + (right - left) * 0.64f, mid - text * 0.5f), text, When(e.recorded_at), dim,
-                      row_thin);
+      const bool video_row = e.file == video_.replay && !VideoLabel().empty();
+      const float when_x = left + (right - left) * 0.64f;
+      line_font::GameText(draw, ImVec2(when_x, mid - text * 0.5f), text, video_row ? VideoLabel() : When(e.recorded_at),
+                          video_row ? Theme() : dim, row_thin);
+      if (video_row && video_.kind == video::Kind::kRecording) {
+        const float bar_x = when_x + line_font::GameWidth("Video", text) + u * 1.2f;
+        const ImVec2 b0(bar_x, mid - text * 0.22f), b1(bar_x + (right - left) * 0.13f, mid + text * 0.22f);
+        draw->AddRect(b0, b1, Theme(0.0, 0.6f), u * 0.3f, 0, 1.0f);
+        draw->AddRectFilled(b0, ImVec2(b0.x + (b1.x - b0.x) * video_.fraction, b1.y), Theme(), u * 0.3f);
+      }
       const std::string length = Clock2(float(e.ticks) / 60.0f);
       line_font::GameText(draw, ImVec2(right - u * 1.5f - line_font::GameWidth(length, text), mid - text * 0.5f), text, length,
                       dim, row_thin);
@@ -537,15 +845,18 @@ class ReplaysMenu final : public rex::ui::ImGuiDialog {
     // Message and hints.
     const float hint = u * 2.0f;
     const float hint_thin = std::max(1.0f, hint * 0.07f);
-    if (!message_.empty()) {
-      line_font::GameText(draw, ImVec2(left, p1.y - footer - hint * 0.6f), hint, message_, Rgba(1, 0.85f, 0.6f), hint_thin);
+    const std::string line =
+        !message_.empty() ? message_ : Selected() == video_.replay && !Selected().empty() ? VideoLine() : std::string();
+    if (!line.empty()) {
+      line_font::GameText(draw, ImVec2(left, p1.y - footer - hint * 1.1f), hint, line, Rgba(1, 0.85f, 0.6f), hint_thin);
     }
     const bool keys = KeyboardMode();
+    const char* video_hint = video::Available() ? "Right Video   " : "";
     const std::string hints =
         keys ? std::string(KeyFor("keybind_start", "Enter")) + " Watch   " + KeyFor("keybind_y", "L") + " Star   " +
-                   DeleteKey() + " Delete   " + KeyFor("keybind_left_shoulder", "1") + " " +
+                   DeleteKey() + " Delete   " + video_hint + KeyFor("keybind_left_shoulder", "1") + " " +
                    KeyFor("keybind_right_shoulder", "3") + " Mode   Esc Back"
-             : "A Watch   Y Star   X Delete   LB RB Mode   B Back";
+             : std::string("A Watch   Y Star   X Delete   ") + video_hint + "LB RB Mode   B Back";
     line_font::GameText(draw, ImVec2(left, p1.y - pad - hint), hint, hints, Rgba(0.7f, 0.75f, 0.85f, 0.85f), hint_thin);
   }
 
@@ -654,7 +965,7 @@ class ReplaysMenu final : public rex::ui::ImGuiDialog {
     const float hint = u * 2.0f;
     const float hint_thin = std::max(1.0f, hint * 0.07f);
     if (!message_.empty()) {
-      line_font::GameText(draw, ImVec2(left, p1.y - footer - hint * 0.6f), hint, message_, Rgba(1, 0.85f, 0.6f), hint_thin);
+      line_font::GameText(draw, ImVec2(left, p1.y - footer - hint * 1.1f), hint, message_, Rgba(1, 0.85f, 0.6f), hint_thin);
     }
     const std::string hints =
         KeyboardMode() ? std::string(KeyFor("keybind_start", "Enter")) + " Watch   " +
@@ -698,7 +1009,9 @@ class ReplaysMenu final : public rex::ui::ImGuiDialog {
     const float size = u * 2.0f;
     const bool two = *second != 0;
     const float w = std::max(line_font::GameWidth(first, size), two ? line_font::GameWidth(second, size) : 0.0f);
-    const ImVec2 at((io.DisplaySize.x - w) * 0.5f, io.DisplaySize.y - u * 14.0f);
+    // In the strip above the logo, empty on every menu and on Game Over: the game's own prompts are all at the bottom.
+    const float canvas_top = (io.DisplaySize.y - u * 100.0f) * 0.5f;
+    const ImVec2 at((io.DisplaySize.x - w) * 0.5f, canvas_top + u * 2.5f);
     const ImVec2 b0(at.x - u * 1.5f, at.y - u), b1(at.x + w + u * 1.5f, at.y + size * (two ? 2.0f : 1.0f) + u * (two ? 2.0f : 1.0f));
     ImDrawList* draw = ImGui::GetForegroundDrawList();
     draw->AddRectFilled(b0, b1, Rgba(0.02f, 0.03f, 0.08f, 0.9f), u * 0.8f);
@@ -740,9 +1053,14 @@ class ReplaysMenu final : public rex::ui::ImGuiDialog {
   int cursor_ = 0;
   int first_ = 0;
   bool confirm_delete_ = false;
+  bool download_unwanted_ = false;  // the screen was left while a replay downloaded: it isn't started
+  int board_selected_ = -1;         // the game's screen's selection, as last seen
   std::string message_;
+  video::State video_;
+  std::string video_note_;  // a finished video's note, held while a round is on
   uint32_t board_ = 0;          // the Online tab's board
   bool place_cursor_ = false;   // the board was just shown: the cursor goes to the run just above yours
+  int pending_select_ = -1;     // the row the game's screen puts its cursor on, once
   double notice_until_ = 0;
   std::string note_;
   double note_until_ = 0;
@@ -752,9 +1070,13 @@ class ReplaysMenu final : public rex::ui::ImGuiDialog {
 
 void Open() {
   std::lock_guard lock(g_mutex);
-  g_input.SetOpen(true);
   g_actions.clear();
   g_opened = true;
+  if (replays_board::Enabled()) {
+    replays_board::Open(replays_board::Owner::kReplays);
+    return;
+  }
+  g_input.SetOpen(true);
 }
 
 bool IsOpen() {

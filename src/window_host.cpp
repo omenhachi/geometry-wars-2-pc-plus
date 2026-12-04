@@ -34,6 +34,7 @@
 #include <rex/ui/windowed_app_context.h>
 
 #include "aim_camera.h"
+#include "test_pad.h"
 #include "cursor_input.h"
 #include "frame_limiter.h"
 #include "input_activity.h"
@@ -372,6 +373,7 @@ REX_HOOK_RAW(__imp__VdSwap) {
   if (!repeat) {
     gw2::PaceGuestFrame();
     gw2::rumble::ServiceFrame(ctx, base);
+    gw2::test_pad::Service();
   }
   rex::ppc::HostToGuestFunction<rex::kernel::xboxkrnl::VdSwap_entry>(ctx, base);
   if (repeat) {

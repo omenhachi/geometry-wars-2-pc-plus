@@ -19,6 +19,7 @@
 #include "custom_modes.h"
 #include "custom_modes_menu.h"
 #include "master_page.h"
+#include "replays_board.h"
 #include "demo.h"
 #include "guest_memory.h"
 #include "launcher_settings.h"
@@ -383,6 +384,14 @@ uint32_t GuestCopy(uint8_t* base, RenamedText& renamed) {
 REX_EXTERN(__imp__sub_820826D8);
 REX_HOOK_RAW(sub_820826D8) {
   const uint32_t id = ctx.r3.u32;
+  if (const auto ours = gw2::replays_board::Text(base, id)) {  // Watch replays on the leaderboard screen
+    ctx.r3.u64 = *ours;
+    return;
+  }
+  if (const auto ours = gw2::ResultsText(base, id)) {  // the Game Over boxes' banners, under the breakdown
+    ctx.r3.u64 = *ours;
+    return;
+  }
   if (id >= kFirstLeaderboardTitle && id < kFirstLeaderboardTitle + std::size(kLeaderboardTitleViews)) {
     const uint32_t view = kLeaderboardTitleViews[id - kFirstLeaderboardTitle];
     g_shown_board.store(gw2::master_page::LeaderboardSource(view), std::memory_order_relaxed);
@@ -405,6 +414,10 @@ REX_HOOK_RAW(sub_820826D8) {
 // downloaded and watched instead.
 REX_EXTERN(__imp__sub_82094DF0);
 REX_HOOK_RAW(sub_82094DF0) {
+  if (gw2::replays_board::Watch(ctx.r4.u64)) {  // a row of Watch replays
+    ctx.r3.u64 = kErrorSuccess;
+    return;
+  }
   // The race row isn't a player: its button does nothing.
   if (ctx.r4.u64 == online::kCouncilXuid) {
     ctx.r3.u64 = kErrorSuccess;
@@ -444,6 +457,7 @@ REX_HOOK_RAW(sub_82094B60) {
   gw2::custom_modes_menu::FilterPad(base, user, ctx.r3.u32 == 0 ? state : 0);
   gw2::pilot_menu::FilterPad(base, user, ctx.r3.u32 == 0 ? state : 0);
   gw2::master_page::FilterPad(base, user, ctx.r3.u32 == 0 ? state : 0);
+  gw2::replays_board::FilterPad(base, user, ctx.r3.u32 == 0 ? state : 0);
   gw2::main_menu_panels::FilterPad(base, user, ctx.r3.u32 == 0 ? state : 0);
   gw2::FilterResultsPad(base, user, ctx.r3.u32 == 0 ? state : 0);
 }

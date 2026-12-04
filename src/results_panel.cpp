@@ -10,14 +10,19 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <optional>
+#include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <imgui.h>
 
 #include <rex/cvar.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/xmemory.h>
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/keybinds.h>
 
@@ -43,6 +48,17 @@ std::function<void(std::string_view, std::string)> g_save;
 std::atomic<bool> g_results_up{false};  // a run's results could show now (shown or hidden)
 std::atomic<bool> g_toggle{false};      // LB or F5 asked, applied as the panel draws
 std::array<uint16_t, 4> g_buttons{};    // each pad's buttons the poll before (the game thread's)
+std::string g_footnote;                 // set once at start-up (SetResultsFootnote), then only read
+std::atomic<bool> g_banners{false};     // the breakdown is in the Game Over boxes: their banners say what's in them
+std::mutex g_banner_mutex;
+std::string g_banner_title;             // the right box's banner: the mode the run was played in
+std::unordered_map<uint32_t, uint32_t> g_banner_slots;  // guest memory for each banner's words (game thread)
+
+// Whether the breakdown drew this frame, kept as the frame's drawing ends (the game thread reads it at any moment).
+struct BannerFlag {
+  bool on = false;
+  ~BannerFlag() { g_banners.store(on, std::memory_order_relaxed); }
+};
 
 bool KeyboardMode() {
   return rex::cvar::GetFlagByName(kKeyboardKey) == "true";
@@ -182,6 +198,7 @@ class ResultsPanel final : public rex::ui::ImGuiDialog {
       if (g_save) g_save(kResultsScreenKey, on);
       shown_ = false;  // shown again, it comes in as it did
     }
+    BannerFlag banners;
     if (!results) {
       shown_ = false;
       // The custom mode being played, kept for the panel: the mode ends as its score is written, before the panel shows.
@@ -189,6 +206,7 @@ class ResultsPanel final : public rex::ui::ImGuiDialog {
       return;
     }
     DrawToggleHint(io, REXCVAR_GET(gw2_results_screen));
+    if (!g_footnote.empty()) DrawFootnote(io);
     const std::optional<stats::Run> run = REXCVAR_GET(gw2_results_screen) ? results : std::nullopt;
     if (!run) {
       shown_ = false;
@@ -208,65 +226,72 @@ class ResultsPanel final : public rex::ui::ImGuiDialog {
     const float appear = std::clamp(age / 0.35f, 0.0f, 1.0f);
     const float ease = 1.0f - (1.0f - appear) * (1.0f - appear);
 
-    // The game's 16:9 canvas inside the window. The panel covers the Game Over screen's middle boxes (Previous Scores,
-    // Nearby Players, Best This Session) and leaves its title, Final Score and "Continue" line in view.
+    // The game's 16:9 canvas inside the window. The breakdown goes in the Game Over screen's own middle boxes, over what
+    // they hold (Previous Scores, the friends' board): the enemies in the left, the run's facts and its score over time
+    // in the right, with the boxes' banners renamed to say so (ResultsText). Final Score, Best This Session and the
+    // game's frames stay as the game draws them.
     const float cw = std::min(io.DisplaySize.x, io.DisplaySize.y * 16.0f / 9.0f);
     const float ch = cw * 9.0f / 16.0f;
     const ImVec2 origin((io.DisplaySize.x - cw) * 0.5f, (io.DisplaySize.y - ch) * 0.5f);
     const float u = ch / 100.0f;  // one hundredth of the canvas height
-    const ImVec2 p0(origin.x + cw * 0.04f, origin.y + ch * (0.335f + 0.04f * (1.0f - ease)));
-    const ImVec2 p1(origin.x + cw * 0.96f, p0.y + ch * 0.54f);
+    const auto canvas = [&](float x, float y) { return ImVec2(origin.x + cw * x, origin.y + ch * y); };
+    // Inside each box's frame (measured on the game's Game Over screen).
+    const ImVec2 l0 = canvas(0.0490f, 0.4040f), l1 = canvas(0.4895f, 0.7055f);
+    const ImVec2 r0 = canvas(0.5095f, 0.4040f), r1 = canvas(0.9510f, 0.7055f);
     ImDrawList* draw = ImGui::GetForegroundDrawList();
-    draw->AddRectFilled(p0, p1, Rgba(0.02f, 0.03f, 0.08f, ease), u * 1.2f);
-    TileGrid(draw, p0, p1, u, ease);
-    draw->AddRect(p0, p1, Theme(0.0, 0.25f * ease), u * 1.2f, 0, u * 0.9f);
-    draw->AddRect(p0, p1, Theme(0.0, 0.9f * ease), u * 1.2f, 0, u * 0.25f);
+    for (const auto& [b0, b1] : {std::pair{l0, l1}, std::pair{r0, r1}}) {
+      draw->AddRectFilled(b0, b1, Rgba(0.0f, 0.0f, 0.02f, ease));
+      TileGrid(draw, b0, b1, u, ease * 0.8f);
+    }
+    {
+      std::lock_guard lock(g_banner_mutex);
+      g_banner_title = title_;
+    }
+    banners.on = true;
 
-    const float pad = u * 3.0f;
-    const float title = u * 4.2f;
-    const std::string final_score = Grouped(run->final_score());
-    const float fw = line_font::GameWidth(final_score, title);
-    // A long custom mode's name shrinks rather than running into the score.
-    const float name_size = line_font::GameFit(title_, title, p1.x - p0.x - pad * 2.0f - fw - u * 3.0f);
-    line_font::GameText(draw, ImVec2(p0.x + pad, p0.y + pad + title - name_size), name_size, title_, Theme(0.0, ease),
-                    std::max(1.2f, name_size * 0.06f));
-    line_font::GameText(draw, ImVec2(p1.x - pad - fw, p0.y + pad), title, final_score, Rgba(1, 1, 1, ease),
-                    std::max(1.2f, title * 0.06f));
+    const float pad = u * 1.6f;
+    const float slide = u * 1.5f * (1.0f - ease);  // the contents settle in as the panel appears
+    const ImVec2 list0(l0.x + pad, l0.y + pad + slide);
+    DrawList(draw, *run, list0, l1.x - l0.x - pad * 2.0f, l1.y - pad - list0.y, u, ease);
 
-    // Run facts under the mode's name: how long it lasted, and the biggest gate blast when there was one.
-    const float fact = u * 2.2f;
-    const float fact_thin = std::max(1.0f, fact * 0.07f);
-    float fx = p0.x + pad;
-    const float fy = p0.y + pad + title + u * 1.4f;
-    const auto put = [&](const std::string& text, ImU32 colour, float gap) {
-      fx += line_font::GameText(draw, ImVec2(fx, fy), fact, text, colour, fact_thin) + gap;
+    // Run facts along the top of the right box: how long it lasted, the geoms, and the biggest gate blast, made
+    // smaller to fit the box when they're long.
+    struct Piece {
+      std::string text;
+      ImU32 colour;
+      float gap;  // after it, in the text's size
     };
     const ImU32 label = Rgba(0.7f, 0.75f, 0.85f, 0.8f * ease);
-    put("Time", label, fact * 0.6f);
-    put(Clock2(run->duration()), Theme(0.0, ease), fact * 2.0f);
+    std::vector<Piece> facts{{"Time", label, 0.6f}, {Clock2(run->duration()), Theme(0.0, ease), 2.0f}};
     if (run->geoms() > 0) {
-      put("Geoms", label, fact * 0.6f);
-      put(Grouped(run->geoms()), Theme(0.0, ease), fact * 2.0f);
+      facts.push_back({"Geoms", label, 0.6f});
+      facts.push_back({Grouped(run->geoms()), Theme(0.0, ease), 2.0f});
     }
     if (run->best_blast().kills > 0) {
-      put("Best gate blast", label, fact * 0.6f);
-      put("x" + Grouped(run->best_blast().kills), Rgba(1, 1, 1, ease), fact * 0.8f);
-      put(Grouped(run->best_blast().points), Theme(0.0, ease), 0.0f);
+      facts.push_back({"Best gate blast", label, 0.6f});
+      facts.push_back({"x" + Grouped(run->best_blast().kills), Rgba(1, 1, 1, ease), 0.8f});
+      facts.push_back({Grouped(run->best_blast().points), Theme(0.0, ease), 0.0f});
     }
-
-    const float top = fy + fact + pad * 0.6f;
-    const ImVec2 list0(p0.x + pad, top);
-    const float list_w = (p1.x - p0.x) * 0.43f;
-    DrawList(draw, *run, list0, list_w, p1.y - pad - top, u, ease);
-    const ImVec2 g0(list0.x + list_w + pad * 1.5f, top + u * 1.0f);
-    const ImVec2 g1(p1.x - pad, p1.y - pad - u * 3.5f);
+    float fact = u * 2.0f;
+    float facts_w = 0;
+    for (const Piece& piece : facts) facts_w += line_font::GameWidth(piece.text, fact) + piece.gap * fact;
+    const float room = r1.x - r0.x - pad * 2.0f;
+    if (facts_w > room) fact *= room / facts_w;
+    const float fact_thin = std::max(1.0f, fact * 0.07f);
+    float fx = r0.x + pad;
+    const float fy = r0.y + pad + slide;
+    for (const Piece& piece : facts) {
+      fx += line_font::GameText(draw, ImVec2(fx, fy), fact, piece.text, piece.colour, fact_thin) + piece.gap * fact;
+    }
+    const ImVec2 g0(r0.x + pad, fy + fact + u * 3.6f);
+    const ImVec2 g1(r1.x - pad, r1.y - pad - u * 3.2f);
     DrawGraph(draw, *run, g0, g1, u, ease, std::clamp((age - 0.2f) / 1.3f, 0.0f, 1.0f));
   }
 
  private:
   void DrawList(ImDrawList* draw, const stats::Run& run, ImVec2 at, float width, float height, float u, float alpha) {
-    constexpr size_t kTop = 5;
-    const float row = std::min(u * 5.6f, height / 8.0f);
+    constexpr size_t kTop = 4;
+    const float row = std::min(u * 5.6f, height / 7.35f);
     const auto ranked = run.RankedEnemies();
     float y = at.y;
     for (size_t i = 0; i < ranked.size() && i < kTop; ++i) {
@@ -413,6 +438,19 @@ class ResultsPanel final : public rex::ui::ImGuiDialog {
     line_font::GameText(draw, at, size, text, Rgba(0.9f, 0.93f, 1.0f, 0.9f), std::max(1.0f, size * 0.07f));
   }
 
+  // Bottom left, level with the hint: a build's note on its runs (SetResultsFootnote), empty in the main game. Plain,
+  // dimmer text with no box, so it reads as a note and not as a button prompt.
+  void DrawFootnote(ImGuiIO& io) {
+    const float cw = std::min(io.DisplaySize.x, io.DisplaySize.y * 16.0f / 9.0f);
+    const float ch = cw * 9.0f / 16.0f;
+    const ImVec2 origin((io.DisplaySize.x - cw) * 0.5f, (io.DisplaySize.y - ch) * 0.5f);
+    const float u = ch / 100.0f;
+    const float size = u * 1.8f;
+    const ImVec2 at(origin.x + cw * 0.045f, origin.y + ch * 0.905f);
+    line_font::GameText(ImGui::GetForegroundDrawList(), at, size, g_footnote, Rgba(0.75f, 0.8f, 0.92f, 0.7f),
+                        std::max(1.0f, size * 0.07f));
+  }
+
   bool shown_ = false;
   std::optional<custom_modes::Current> playing_;
   double appeared_ = 0;
@@ -420,6 +458,26 @@ class ResultsPanel final : public rex::ui::ImGuiDialog {
 };
 
 }  // namespace
+
+void SetResultsFootnote(std::string text) { g_footnote = std::move(text); }
+
+std::optional<uint32_t> ResultsText(uint8_t* base, uint32_t id) {
+  constexpr uint32_t kPreviousScores = 102, kFriendsLeaderboard = 103;
+  if ((id != kPreviousScores && id != kFriendsLeaderboard) || !g_banners.load(std::memory_order_relaxed)) {
+    return std::nullopt;
+  }
+  std::string text = "Enemies";
+  if (id == kFriendsLeaderboard) {
+    std::lock_guard lock(g_banner_mutex);
+    text = g_banner_title;
+  }
+  uint32_t& slot = g_banner_slots[id];  // as the game's text is kept: 512 bytes and a flag
+  if (slot == 0) slot = rex::system::kernel_memory()->SystemHeapAlloc(520);
+  if (slot == 0) return std::nullopt;
+  std::memset(base + slot, 0, 520);
+  std::memcpy(base + slot, text.data(), std::min<size_t>(text.size(), 511));
+  return slot;
+}
 
 void CreateResultsPanel(rex::ui::ImGuiDrawer* drawer) {
   new ResultsPanel(drawer);  // retained by the drawer for the session

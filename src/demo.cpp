@@ -39,11 +39,13 @@
 #include <rex/ui/keybinds.h>
 
 #include "benchmark.h"
+#include "video_export.h"
 #include "cheats.h"
 #include "custom_modes.h"
 #include "demo_file.h"
 #include "demo_library.h"
 #include "master_page.h"
+#include "replays_board.h"
 #include "game_files.h"
 #include "guest_memory.h"
 #include "launcher_cvars.h"
@@ -360,9 +362,11 @@ void AfterPadPoll(uint8_t* base) {
   if (s.phase != Phase::kWatching) return;
   if (s.round_over) {
     // The replay is over once the game is back in its menus and has written the round's score, which it does from the
-    // Game Over screen, itself a menu; or once the main menu shows, if no score came.
+    // Game Over screen, itself a menu; or, if no score came (a score of 0), once a menu after it shows: the main menu,
+    // Single Player, or Watch replays come back.
     const uint32_t start = LoadBE32(base, kStartState);
-    if ((start == 0 || start == 3) && (s.score_written || master_page::OnMainMenu())) {
+    const bool past_game_over = master_page::OnMainMenu() || master_page::OnSinglePlayer() || replays_board::Showing();
+    if ((start == 0 || start == 3) && (s.score_written || past_game_over)) {
       s = State{};
       g_watching.store(false, std::memory_order_relaxed);
       custom_modes::ForReplay(std::nullopt);
@@ -471,7 +475,9 @@ REX_HOOK_RAW(sub_82038300) {
   gw2::custom_modes::StartRequested(ctx, base);
   gw2::custom_modes::EachFrame(base);
   gw2::benchmark::EachFrame(base);
+  gw2::video_export::EachFrame(base);
   gw2::master_page::EachFrame(ctx, base);
+  gw2::replays_board::EachFrame(ctx, base);
 }
 
 // XUserWriteAchievements (count, achievements, overlapped): a replay or a custom mode unlocks nothing. With no achievements the request

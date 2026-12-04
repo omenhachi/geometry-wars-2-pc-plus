@@ -133,6 +133,22 @@ std::optional<PreShowResult> TakePreShowResult();
 // Starts a new instance with this run's command line plus `extra_args`.
 bool RelaunchSelf(std::wstring_view extra_args);
 
+// PC Plus 2.0's engine (ReXGlue 0.12) shipped beside this exe in experimental\, or empty when it is not there or
+// this platform has none (it is Windows only).
+std::filesystem::path ExperimentalExe();
+
+// Starts 2.0's engine in its own folder, on the game files in game_dir and the save in user_data, with `extra_args`
+// (each starting with a space) after its own. With `exit_code`, waits until it closes and gives its exit code. False
+// when it could not start.
+bool StartExperimental(const std::filesystem::path& game_dir, const std::filesystem::path& user_data,
+                       std::wstring_view extra_args = {}, unsigned long* exit_code = nullptr);
+
+// PC Plus is already running on this save (one engine at a time): brings its window forward, or says so when there is
+// none to bring, before this process closes.
+void ShowAlreadyRunning();
+// Brings the running game's window forward (either engine's, never this process's); false when there is none.
+bool BringRunningForward();
+
 // The architecture this build runs as ("x86-64", "arm64", ...), for the startup log line.
 const char* ArchitectureName();
 

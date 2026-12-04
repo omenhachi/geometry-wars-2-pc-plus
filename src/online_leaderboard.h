@@ -94,6 +94,8 @@ std::vector<live::StatsView> ParseNearby(std::string_view text);
 
 // Called once at start with the file that keeps this PC's secret token and the local player's xuid.
 void Configure(std::filesystem::path token_file, uint64_t local_xuid);
+// 2.0's engine, after Configure: each score it sends says which build set it (`build`, such as "rexglue-0.12").
+void SetBuild(std::string build);
 
 // The setting is on, a valid name is set and this platform has the client.
 bool Enabled();
@@ -112,6 +114,16 @@ std::optional<live::StatsView> FetchBoard(uint32_t view, uint32_t first_rank, ui
 // when there is none. The first call each start fetches every board in the background, as does each accepted score.
 std::optional<live::StatsView> NearbyBoard(uint32_t view);
 void RefreshNearby();
+// Whether RefreshNearby is fetching the boards now.
+bool RefreshingNearby();
+
+// The player's place on a board, from the cached top rows (NearbyBoard): their rank and the board's size, with a rank
+// of 0 when they are not in those rows (never played it online, or further down). Nullopt when offline or not cached.
+struct BoardPlace {
+  uint32_t rank = 0;
+  uint32_t total = 0;
+};
+std::optional<BoardPlace> PlaceOn(uint32_t view);
 
 // Online replays. While the player shares them (the launcher's "Share my top runs as replays"), a best that makes a
 // board's top 50 sends its replay too: the very run that was scored, found among the saved replays by its mode and

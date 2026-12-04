@@ -21,12 +21,14 @@
 #include "active_log.h"
 #include "cheat_menu.h"
 #include "benchmark.h"
+#include "video_export.h"
 #include "custom_modes.h"
 #include "custom_modes_menu.h"
 #include "main_menu_panels.h"
 #include "master_page.h"
 #include "demo.h"
 #include "diagnostics.h"
+#include "engine_choice.h"
 #include "frame_counter.h"
 #include "game_files.h"
 #include "hud_colour_hooks.h"
@@ -94,6 +96,9 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
   }
 
   bool SetupPresentation() override {
+    if (!TakeEngineTurn()) {
+      return false;  // another engine has the save, or 2.0's engine plays instead: no window
+    }
     if (rex::ReXApp::SetupPresentation()) {
       return true;
     }
@@ -101,6 +106,67 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     gw2::RunLauncherWithoutGraphics(
         gw2::DescribeGameFilesWithoutGraphics(game_data_root(), gw2::CheckGameFiles(game_data_root()).state));
     return false;
+  }
+
+  // Before the window: one engine at a time on the save, and with PC Plus 2.0's engine chosen and no launcher to show,
+  // this exe hands over to it and waits for it to close, so whatever started PC Plus (a shortcut, Steam, the arcade)
+  // sees the whole session. The hidden video export copy is neither: it never writes the save.
+  bool TakeEngineTurn() {
+    if (!rex::cvar::GetFlagByName("gw2_export_video").empty()) {
+      return true;
+    }
+    const std::filesystem::path user_data = std::filesystem::absolute(user_data_root());
+    // Started again while PC Plus plays (a double-click): its window comes forward at once. Only a launcher
+    // restarting itself or a game closing is waited for, as those hand the save over in a moment.
+    if (!gw2::engine_choice::TakeLock(user_data, 0)) {
+      if (!REXCVAR_GET(gw2_skip_launcher) && gw2::BringRunningForward()) {
+        REXLOG_INFO("PC Plus is already running on this save; brought it forward, closing");
+        return false;
+      }
+      if (!gw2::engine_choice::TakeLock(user_data, 10000)) {
+        REXLOG_WARN("PC Plus is already running on this save; closing");
+        gw2::ShowAlreadyRunning();
+        return false;
+      }
+    }
+    if (!NewEngineChosen()) {
+      gw2::engine_choice::ClearStarting(user_data);  // a marker from before Classic Engine was turned on
+      return true;
+    }
+    if (gw2::engine_choice::StartingNow(user_data)) {
+      REXLOG_INFO("PC Plus 2.0 is starting from another launch; closing");  // a double-click
+      gw2::engine_choice::ReleaseLock();
+      return false;
+    }
+    const bool game_ready = gw2::CheckGameFiles(game_data_root()).state == gw2::GameFileState::kValid;
+    const bool show_setting = rex::cvar::GetFlagByName(gw2::kShowLauncherKey) != "false";
+    if (gw2::LauncherWanted(game_ready, show_setting || NewEngineFailed(), gw2::ShiftHeld(),
+                            REXCVAR_GET(gw2_skip_launcher))) {
+      return true;  // the launcher opens here, and its Play starts 2.0
+    }
+    gw2::engine_choice::MarkStarting(user_data);
+    gw2::engine_choice::ReleaseLock();
+    REXLOG_INFO("Starting PC Plus 2.0's engine and waiting for it to close");
+    unsigned long exit_code = 0;
+    if (!gw2::StartExperimental(game_data_root(), user_data, gw2::benchmark::RelaunchArgs(), &exit_code)) {
+      gw2::engine_choice::ClearStarting(user_data);
+      REXLOG_WARN("Could not start PC Plus 2.0's engine; playing on the Classic engine");
+      return gw2::engine_choice::TakeLock(user_data, 10000);
+    }
+    REXLOG_INFO("PC Plus 2.0 closed (exit code {})", exit_code);
+    rex::FlushLogging();
+    // Its exit code, as if this process had played: nothing here was set up beyond the log.
+    std::_Exit(int(exit_code));
+    return false;
+  }
+
+  bool NewEngineChosen() const {
+    return !gw2::ExperimentalExe().empty() && !gw2::engine_choice::ClassicChosen();
+  }
+
+  // 2.0's engine is chosen and never reached its main menu last time: the launcher opens to say so.
+  bool NewEngineFailed() const {
+    return NewEngineChosen() && gw2::engine_choice::DidNotStartLastTime(std::filesystem::absolute(user_data_root()));
   }
 
   void OnPostInitLogging() override {
@@ -146,7 +212,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
   // it fullscreen from the `fullscreen` cvar, which carries the launcher's own choice until Play applies Display mode.
   void PlaceLauncherWindow() {
     const bool game_ready = gw2::CheckGameFiles(game_data_root()).state == gw2::GameFileState::kValid;
-    if (!gw2::LauncherWanted(game_ready, gw2::ShowLauncherSetting(*settings_), gw2::ShiftHeld(),
+    if (!gw2::LauncherWanted(game_ready, gw2::ShowLauncherSetting(*settings_) || NewEngineFailed(), gw2::ShiftHeld(),
                              REXCVAR_GET(gw2_skip_launcher))) {
       return;
     }
@@ -221,8 +287,8 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
         settings_->SaveNow(key, value);
       });
     });
-    const bool show = gw2::LauncherWanted(game_ready, gw2::ShowLauncherSetting(*settings_), gw2::ShiftHeld(),
-                                          gw2::TakeSkipLauncher());
+    const bool show = gw2::LauncherWanted(game_ready, gw2::ShowLauncherSetting(*settings_) || NewEngineFailed(),
+                                          gw2::ShiftHeld(), gw2::TakeSkipLauncher());
     if (!show || !imgui_drawer()) {
       return defaults;
     }
@@ -290,6 +356,8 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     if (!profile) return;
     gw2::demo::SetFolder(std::filesystem::absolute(user_data_root()) / "demos");
     gw2::benchmark::SetResultsFile(std::filesystem::absolute(user_data_root()) / "benchmark.txt");
+    if (auto* graphics = runtime()->graphics_system()) gw2::video_export::SetPresenter(graphics->presenter());
+    if (window()) gw2::video_export::SetWindow(window()->GetNativeWindowHandle());
     gw2::custom_modes::SetFolders(rex::filesystem::GetExecutableFolder() / "assets" / "modes",
                                   std::filesystem::absolute(user_data_root()) / "mods");
     gw2::progression::Load(std::filesystem::absolute(user_data_root()) / "progression.toml");

@@ -10,6 +10,7 @@
 // (live_fix.cpp), and starting one starts the Master mode (custom_modes.h) instead of the game's.
 
 #include "master_page.h"
+#include "replays_board.h"
 
 #include <algorithm>
 #include <array>
@@ -338,6 +339,10 @@ void OnScreenSwitch(uint32_t screen) {
   if (screen == kMainMenuScreen) g_page_two.store(false, std::memory_order_relaxed);
 }
 
+bool OnSinglePlayer() {
+  return OnScreen();
+}
+
 bool OnMainMenu() {
   return g_screen.load(std::memory_order_relaxed) == kMainMenuScreen && g_in_menus.load(std::memory_order_relaxed);
 }
@@ -353,6 +358,7 @@ void OnTile(const uint8_t* base, uint32_t row) {
 // Switches the screen: r5 is the screen's draw function.
 REX_EXTERN(__imp__sub_8208FFF0);
 REX_HOOK_RAW(sub_8208FFF0) {
+  gw2::replays_board::BeforeScreenSwitch(ctx, base);
   gw2::master_page::OnScreenSwitch(ctx.r5.u32);
   __imp__sub_8208FFF0(ctx, base);
 }

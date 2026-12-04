@@ -9,6 +9,11 @@
 // the mods folder (made with a copy of the template the first time). A best shows only once a mode has one.
 // Sequence practice's row takes Left and Right for its level, and shows that level's best only.
 //
+// With gw2_native_menus (replays_board.h) the list is the game's own leaderboard screen instead: a mode a row, its
+// base and author by its name, its best in the score column, the highlighted mode's description in a line at the top,
+// and the builder over it. There RB stays off the mods folder (on a screen like a leaderboard, a bumper is for paging):
+// Y in the builder opens it.
+//
 // X makes a new mode in the mode builder (mode_builder.h), and Y opens it on the highlighted mode: a builder file is
 // edited, any other mode is copied. RB opens the mods folder. While a name is typed in the builder, the pad is hidden from the game and the
 // list reads none of it, so every key is a letter. After a run played from the builder, the list opens on the builder
@@ -49,6 +54,7 @@
 #include "mode_builder.h"
 #include "neon_ui.h"
 #include "replays_menu.h"
+#include "replays_board.h"
 #include "replays_menu_rules.h"
 
 REXCVAR_DEFINE_STRING(gw2_dev_builder, "", "Geometry Wars",
@@ -60,6 +66,7 @@ namespace {
 using namespace gw2::neon;
 using replays_menu::Action;
 using replays_menu::ListInput;
+using replays_board::Owner;
 namespace rules = gw2::custom_mode;
 
 constexpr uint32_t kGamepadOffset = 4;      // XINPUT_STATE: packet number, then the gamepad
@@ -186,6 +193,8 @@ class CustomModesMenu final : public rex::ui::ImGuiDialog {
       g_opened = false;
     }
     if (opened) Reload();
+    if (opened && builder_) Reopen();  // the builder again over the screen: it takes the pad
+    for (const auto& [press, row] : replays_board::TakePresses(Owner::kModes)) ApplyBoard(press, row);
     // Each action goes to the builder while it shows, else to the list (B in the builder can hand back mid-way).
     for (const Action action : actions) {
       if (builder_) {
@@ -215,6 +224,20 @@ class CustomModesMenu final : public rex::ui::ImGuiDialog {
       DrawList(io);
       return;
     }
+    if (replays_board::Active(Owner::kModes)) {
+      // The screen moves the selection: the highlighted mode is whichever row it last moved to.
+      if (const int selected = replays_board::Selected(); selected != board_selected_) {
+        board_selected_ = selected;
+        if (pending_select_ < 0) cursor_ = selected;
+      }
+      if (!message_.empty()) {  // said in the line at the top for a while
+        board_message_ = std::exchange(message_, {});
+        message_until_ = Seconds() + 5.0;
+      }
+      replays_board::Publish(Owner::kModes, BoardView());
+      DrawBoardLine(io);
+      return;
+    }
     DrawPlaying(io);
   }
 
@@ -228,6 +251,7 @@ class CustomModesMenu final : public rex::ui::ImGuiDialog {
       if (entries_[size_t(i)].folder == g_last_played) cursor_ = i;
     }
     first_ = 0;
+    pending_select_ = cursor_;
     message_.clear();
     builder_.reset();
     if (!g_dev_builder.empty()) {
@@ -273,12 +297,22 @@ class CustomModesMenu final : public rex::ui::ImGuiDialog {
         g_builder_folder.clear();
         if (!outcome.folder.empty()) g_last_played = outcome.folder;
         const std::string message = outcome.message;
+        const std::string was = cursor_ >= 0 && cursor_ < int(entries_.size()) ? entries_[size_t(cursor_)].folder : "";
         Reload();
+        if (outcome.folder.empty()) {  // nothing saved: back on the mode the builder was opened on
+          for (int i = 0; i < int(entries_.size()); ++i) {
+            if (entries_[size_t(i)].folder == was) cursor_ = pending_select_ = i;
+          }
+        }
         message_ = message;
         Reopen();
         return;
       }
       case mode_builder::Outcome::kStay:
+        if (outcome.open_mods && builder_) {
+          trg::OpenInFileManager(Utf8(PrepareModsFolder()));
+          builder_->Say("Opened your mods folder. Each mode is a folder with a mode.toml; _template shows every rule.");
+        }
         if (action == Action::kWatch || action == Action::kClose) Reopen();
         return;
     }
@@ -313,9 +347,123 @@ class CustomModesMenu final : public rex::ui::ImGuiDialog {
            entries_[cursor_].folder == custom_modes::kPracticeFolder;
   }
 
+  // The list takes the pad again; on the game's screen only the builder does (the screen reads the pad itself).
   void Reopen() {
+    const bool screen = replays_board::Showing(Owner::kModes) && !builder_;
     std::lock_guard lock(g_mutex);
-    g_input.SetOpen(true);
+    g_input.SetOpen(!screen);
+  }
+
+  // What was pressed on the game's screen, on row `row`.
+  void ApplyBoard(replays_board::Press press, int row) {
+    using replays_board::Press;
+    if (builder_) return;
+    const bool any = row >= 0 && row < int(entries_.size());
+    if (any) cursor_ = row;
+    switch (press) {
+      case Press::kWatch:
+        if (any) Apply(Action::kWatch);
+        break;
+      case Press::kDelete:  // X: a new mode
+        OpenNew();
+        Reopen();
+        break;
+      case Press::kStar:  // Y: edit, or copy and edit, this mode
+        if (!any) break;
+        OpenBuilder();
+        if (builder_) Reopen();
+        break;
+      case Press::kLeft:
+      case Press::kRight:
+        Apply(press == Press::kLeft ? Action::kLeft : Action::kRight);
+        break;
+      case Press::kClosed:
+        message_.clear();
+        board_selected_ = -1;
+        break;
+      default:
+        break;
+    }
+  }
+
+  // The screen's rows and words.
+  replays_board::View BoardView() {
+    using replays_board::Glyph;
+    replays_board::View view;
+    view.title = "Custom Modes";
+    view.filter = "Unranked";
+    for (int i = 0; i < int(entries_.size()); ++i) {
+      const custom_modes::Entry& e = entries_[size_t(i)];
+      replays_board::Row row;
+      row.rank = uint32_t(i + 1);
+      if (!e.mode) {
+        row.name = e.folder + " - ";
+        if (e.errors.empty()) {
+          row.name += "Needs a newer PC Plus";
+        } else {  // the first problem; the next in the line at the top as it's highlighted
+          const rules::Message& first = e.errors.front();
+          row.name += Drawable(first.line ? std::format("Line {}: {}", first.line, first.text) : first.text);
+        }
+        row.score_text = "";
+      } else {
+        const rules::Mode& m = *e.mode;
+        row.name = m.name;
+        if (m.rules.level) row.name += " - Level " + std::to_string(*m.rules.level);
+        if (m.name.find(BaseName(m.rules.base)) == std::string::npos) row.name += " - " + BaseName(m.rules.base);
+        if (!m.author.empty()) row.name += " by " + m.author;
+        if (!e.best) {
+          row.score_text = "";
+        } else if (m.rules.score == rules::Score::kTime) {
+          row.score_text = custom_modes::ScoreText(m.rules, *e.best);
+        } else {
+          row.score = int64_t(*e.best);
+        }
+      }
+      view.rows.push_back(std::move(row));
+    }
+    view.empty = "No custom modes yet. Press X to make one.";
+    const bool own = cursor_ >= 0 && cursor_ < int(own_.size()) && own_[size_t(cursor_)];
+    view.prompts.push_back({Glyph::kUpDown, "", "Navigate"});
+    if (OnPractice()) view.prompts.push_back({Glyph::kLeftRight, "", "Level"});
+    if (!entries_.empty()) view.prompts.push_back({Glyph::kA, "", "Play"});
+    view.prompts.push_back({Glyph::kX, "", "New"});
+    if (!entries_.empty()) view.prompts.push_back({Glyph::kY, "", own ? "Edit" : "Copy"});
+    view.prompts.push_back({Glyph::kB, "", "Back"});
+    view.select = std::exchange(pending_select_, -1);
+    return view;
+  }
+
+  // A line at the top of the screen, above its title: a message for a few seconds, else the highlighted mode's
+  // description (or its rules, or what's wrong with it).
+  void DrawBoardLine(ImGuiIO& io) {
+    std::string text;
+    bool message = false;
+    if (!board_message_.empty() && Seconds() < message_until_) {
+      text = Drawable(board_message_);
+      message = true;
+    } else {
+      text = Description();
+      if (text.empty() && cursor_ >= 0 && cursor_ < int(entries_.size()) && entries_[size_t(cursor_)].mode) {
+        for (const std::string& chip : rules::ListChips(entries_[size_t(cursor_)].mode->rules)) {
+          text += (text.empty() ? "" : "   ") + chip;
+        }
+      }
+    }
+    if (text.empty()) return;
+    const float u = std::min(io.DisplaySize.x, io.DisplaySize.y * 16.0f / 9.0f) * 9.0f / 16.0f / 100.0f;
+    const float room = std::min(io.DisplaySize.x, io.DisplaySize.y * 16.0f / 9.0f) * 0.86f;
+    float size = u * 1.9f;
+    if (const float w = line_font::GameWidth(text, size); w > room) size = std::max(u * 1.35f, size * room / w);
+    while (text.size() > 4 && line_font::GameWidth(text, size) > room) text = text.substr(0, text.size() - 4) + "...";
+    const float w = line_font::GameWidth(text, size);
+    const float canvas_top = (io.DisplaySize.y - u * 100.0f) * 0.5f;
+    const ImVec2 at((io.DisplaySize.x - w) * 0.5f, canvas_top + u * 2.6f);
+    const ImVec2 b0(at.x - u * 1.5f, at.y - u * 0.9f), b1(at.x + w + u * 1.5f, at.y + size + u * 0.9f);
+    ImDrawList* draw = ImGui::GetForegroundDrawList();
+    draw->AddRectFilled(b0, b1, Rgba(0.02f, 0.03f, 0.08f, 0.9f), u * 0.8f);
+    draw->AddRect(b0, b1, Theme(0.0, message ? 0.9f : 0.55f), u * 0.8f, 0, 1.5f);
+    line_font::GameText(draw, at, size, text, message ? Rgba(1.0f, 0.82f, 0.35f) : Rgba(0.85f, 0.9f, 1.0f, 0.95f),
+                        std::max(1.0f, size * 0.07f));
   }
 
   void Apply(Action action) {
@@ -592,6 +740,10 @@ class CustomModesMenu final : public rex::ui::ImGuiDialog {
   std::vector<bool> own_;  // each entry: a file the builder made (it can be edited, not just copied)
   int cursor_ = 0;
   int first_ = 0;
+  int pending_select_ = -1;   // on the game's screen: put its selection here once
+  int board_selected_ = -1;   // the screen's selection, as last seen
+  std::string board_message_;
+  double message_until_ = 0;
   std::string message_;
   uint32_t card_round_ = 0;
   double card_start_ = 0;
@@ -600,6 +752,13 @@ class CustomModesMenu final : public rex::ui::ImGuiDialog {
 }  // namespace
 
 void Open() {
+  if (replays_board::Enabled()) {  // the game's screen, which reads the pad itself
+    replays_board::Open(Owner::kModes);
+    std::lock_guard lock(g_mutex);
+    g_actions.clear();
+    g_opened = true;
+    return;
+  }
   std::lock_guard lock(g_mutex);
   g_input.SetOpen(true);
   g_actions.clear();

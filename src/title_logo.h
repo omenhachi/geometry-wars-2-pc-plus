@@ -41,8 +41,10 @@ struct TitleLogoInstall {
   std::string detail;    // why it is not ready
 };
 
-// Before the runtime mounts the game folder (it lists it once). Rewrites logo0_pcplus.tga only when it would change.
-TitleLogoInstall InstallTitleLogo(const std::filesystem::path& game_data_root);
+// Before the runtime mounts the game folder (it lists it once). Rewrites logo0_pcplus.tga only when it would change;
+// with may_write false (the Experimental build, which never writes the main game's folder) it is only used when it is
+// already there and current.
+TitleLogoInstall InstallTitleLogo(const std::filesystem::path& game_data_root, bool may_write = true);
 
 // Whether the loader should swap logo0.tga for the stamped copy: set by InstallTitleLogo.
 bool TitleLogoReady();

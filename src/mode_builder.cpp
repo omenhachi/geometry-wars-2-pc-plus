@@ -140,6 +140,11 @@ Outcome Screen::Apply(Action action, bool keyboard) {
         Changed();
       }
       break;
+    case Action::kStar: {  // Y: the mods folder, where modes are files
+      Outcome out;
+      out.open_mods = true;
+      return out;
+    }
     case Action::kDelete:  // X: back to the game's own
       if (row_ < int(rows.size()) && !builder_.View(rows[size_t(row_)]).own) {
         builder_.Reset(rows[size_t(row_)]);
@@ -305,10 +310,11 @@ Outcome Screen::Draw(ImGuiIO& io, bool keyboard) {
     hints.push_back({"<>", name_row ? "New name" : "Change"});
     hints.push_back({KeyName("keybind_left_shoulder", "1") + " " + KeyName("keybind_right_shoulder", "3"), "Tabs"});
     hints.push_back({KeyName("keybind_x", "H"), "Game's own"});
+    hints.push_back({KeyName("keybind_y", "L"), "Mods folder"});
     hints.push_back({"Esc", "Save and back"});
   } else {
     hints = {{"A", "Play"}, {"<>", name_row ? "New name" : "Change"}, {"LB RB", "Tabs"}, {"X", "Game's own"},
-             {"B", "Save and back"}};
+             {"Y", "Mods folder"}, {"B", "Save and back"}};
   }
   const float hint = u * 1.7f;
   float fy = p1.y - pad - key_hints::Draw(draw, hints, left, right, p1.y - pad, hint) - u * 2.2f;

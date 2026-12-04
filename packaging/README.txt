@@ -94,9 +94,13 @@ PLAYING
 - F10 opens the Cheats menu (Invincible, Infinite Shield, Infinite Bombs). All
   are Off by default. Choices made in the menu last for the current session;
   the launcher's Cheats page saves them.
-- Scores, leaderboards and achievements are kept on this PC only. There is no
-  Xbox Live connection and no online play.
+- Scores and achievements are kept on this PC. With online leaderboards on,
+  your bests also go to the PC Plus boards. There is no Xbox Live connection
+  and no online play.
 - To open the launcher again after turning it off, hold Shift while starting.
+- PC Plus 2.0 plays on a newer, smoother engine. If it gives you trouble, turn
+  on "Classic Engine" on the launcher's Play page to play on the older one. Your
+  save, scores and settings are the same either way.
 
 
 WHERE THINGS ARE

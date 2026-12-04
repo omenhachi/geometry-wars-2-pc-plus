@@ -476,6 +476,21 @@ bool PackagePickerAvailable() {
   return OnPath("zenity") || OnPath("kdialog");
 }
 
+// 2.0's engine is Windows only (Linux players run the Windows build through Proton).
+std::filesystem::path ExperimentalExe() {
+  return {};
+}
+
+bool StartExperimental(const std::filesystem::path&, const std::filesystem::path&, std::wstring_view, unsigned long*) {
+  return false;
+}
+
+void ShowAlreadyRunning() {}
+
+bool BringRunningForward() {
+  return false;
+}
+
 bool RelaunchSelf(std::wstring_view extra_args) {
   BeginSessionLogHandoff();
   std::vector<std::string> args;

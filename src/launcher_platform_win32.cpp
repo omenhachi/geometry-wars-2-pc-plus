@@ -197,6 +197,100 @@ bool RelaunchSelf(std::wstring_view extra_args) {
   return true;
 }
 
+std::filesystem::path ExperimentalExe() {
+  wchar_t exe[MAX_PATH];
+  const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) {
+    return {};
+  }
+  const std::filesystem::path self(exe);
+  const std::filesystem::path experimental = self.parent_path() / L"experimental" / self.filename();
+  std::error_code ec;
+  return std::filesystem::is_regular_file(experimental, ec) ? experimental : std::filesystem::path();
+}
+
+bool StartExperimental(const std::filesystem::path& game_dir, const std::filesystem::path& user_data,
+                       std::wstring_view extra_args, unsigned long* exit_code) {
+  const std::filesystem::path exe = ExperimentalExe();
+  if (exe.empty()) {
+    return false;
+  }
+  // No trailing separator: a backslash before the closing quote would escape it.
+  const auto quoted = [](const std::filesystem::path& path) {
+    std::wstring text = path.wstring();
+    while (!text.empty() && (text.back() == L'\\' || text.back() == L'/')) {
+      text.pop_back();
+    }
+    return text;
+  };
+  std::wstring command_line = L"\"" + exe.wstring() + L"\" \"--title.game_root=" + quoted(game_dir) + L"\"";
+  // 2.0 finds <PC Plus>\user_data itself; a save anywhere else (a system folder this run, --user_data_root) is named.
+  std::error_code ec;
+  const std::filesystem::path usual = exe.parent_path().parent_path() / L"user_data";
+  if (!std::filesystem::equivalent(user_data, usual, ec)) {
+    command_line += L" \"--gw2_user_data=" + quoted(std::filesystem::absolute(user_data, ec)) + L"\"";
+  }
+  command_line += extra_args;
+  const std::wstring folder = exe.parent_path().wstring();
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(exe.c_str(), command_line.data(), nullptr, nullptr, FALSE, 0, nullptr, folder.c_str(), &startup,
+                      &process)) {
+    return false;
+  }
+  CloseHandle(process.hThread);
+  if (exit_code) {
+    WaitForSingleObject(process.hProcess, INFINITE);
+    DWORD code = 0;
+    GetExitCodeProcess(process.hProcess, &code);
+    *exit_code = code;
+  }
+  CloseHandle(process.hProcess);
+  return true;
+}
+
+void ShowAlreadyRunning() {
+  if (BringRunningForward()) return;
+  MessageBoxW(nullptr, L"Geometry Wars 2 PC Plus is already running.", L"Geometry Wars 2 PC Plus",
+              MB_OK | MB_ICONINFORMATION);
+}
+
+bool BringRunningForward() {
+  // The running game's window (another process, titled as the game is), brought forward as a double-click expects.
+  struct Search {
+    DWORD self = GetCurrentProcessId();
+    HWND found = nullptr;
+  } search;
+  EnumWindows(
+      [](HWND window, LPARAM param) -> BOOL {
+        auto* s = reinterpret_cast<Search*>(param);
+        DWORD process = 0;
+        GetWindowThreadProcessId(window, &process);
+        wchar_t title[64] = {};
+        GetWindowTextW(window, title, 64);
+        if (process == s->self || !IsWindowVisible(window) ||
+            !std::wstring_view(title).starts_with(L"Geometry Wars: Retro Evolved 2")) {
+          return TRUE;
+        }
+        // Either engine's exe, never a browser tab with the game's name in its title.
+        wchar_t image[MAX_PATH] = {};
+        DWORD size = MAX_PATH;
+        HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process);
+        const bool game = handle && QueryFullProcessImageNameW(handle, 0, image, &size) &&
+                          std::filesystem::path(image).filename() == L"geometry_wars_retro_evolved_2.exe";
+        if (handle) CloseHandle(handle);
+        if (!game) return TRUE;
+        s->found = window;
+        return FALSE;
+      },
+      reinterpret_cast<LPARAM>(&search));
+  if (!search.found) return false;
+  if (IsIconic(search.found)) ShowWindow(search.found, SW_RESTORE);
+  SetForegroundWindow(search.found);
+  return true;
+}
+
 UiFontFiles FindUiFonts() {
   wchar_t windows[MAX_PATH];
   const UINT length = GetWindowsDirectoryW(windows, MAX_PATH);

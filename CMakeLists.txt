@@ -1,7 +1,7 @@
 # SDK boilerplate lives in generated/rexglue.cmake.
 
 cmake_minimum_required(VERSION 3.25)
-project(geometry_wars_retro_evolved_2 VERSION 1.5.1 LANGUAGES C CXX)
+project(geometry_wars_retro_evolved_2 VERSION 2.0.0 LANGUAGES C CXX)
 set(GW2_VERSION_SUFFIX "")
 
 set(CMAKE_CXX_STANDARD 23)
@@ -192,6 +192,10 @@ set(GW2_SOURCES
     src/demo.cpp
     src/custom_modes.cpp
     src/benchmark.cpp
+    src/video_export.cpp
+    src/video_export_job.cpp
+    src/test_pad.cpp
+    src/replays_board.cpp
     src/custom_modes_menu.cpp
     src/mode_builder.cpp
     src/master_page.cpp
@@ -244,6 +248,7 @@ set(GW2_SOURCES
     src/launcher.cpp
     src/launcher_achievements.cpp
     src/launcher_cvars.cpp
+    src/engine_choice.cpp
     src/launcher_options.cpp
     src/launcher_platform.cpp
     src/launcher_settings.cpp
@@ -274,7 +279,7 @@ endif()
 rexglue_setup_target(geometry_wars_retro_evolved_2 GPU_PLUGINS xenos)
 target_link_libraries(geometry_wars_retro_evolved_2 PRIVATE trg::launcher)
 if(WIN32)
-    target_link_libraries(geometry_wars_retro_evolved_2 PRIVATE advapi32 bcrypt dxgi shcore synchronization shell32 winhttp)
+    target_link_libraries(geometry_wars_retro_evolved_2 PRIVATE advapi32 bcrypt dxgi shcore synchronization shell32 winhttp mfplat mfreadwrite mfuuid ole32)
 else()
     # The SDK stages the runtime beside the program only on Windows and macOS; the RPATH is $ORIGIN.
     add_custom_command(TARGET geometry_wars_retro_evolved_2 POST_BUILD

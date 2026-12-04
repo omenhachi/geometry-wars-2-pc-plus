@@ -18,7 +18,10 @@
 param(
     [switch]$Clean,
     [switch]$SkipBuild,
-    [string]$VerifyOnly  # only check a staged folder for game or user files, then exit
+    [string]$VerifyOnly,  # only check a staged folder for game or user files, then exit
+    # The ReXGlue 0.12 checkout for PC Plus 2.0's engine (tools\build-rexglue-012.ps1); with -SkipBuild, the
+    # engine already in core012\out is packaged as it is.
+    [string]$RexGlue012Source = $env:GW2_REXGLUE012_SOURCE
 )
 $ErrorActionPreference = 'Stop'
 
@@ -32,6 +35,12 @@ $Sdk = Join-Path $SdkRoot 'bin'
 $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
 $RootFiles = @('geometry_wars_retro_evolved_2.exe', 'trg-updater.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'geometry_wars_retro_evolved_2.toml', 'README.txt', 'LICENSE')
 $LicenseFiles = @('ReXGlue-LICENSE.txt', 'THIRD-PARTY-LICENSES.txt')
+# PC Plus 2.0's engine (ReXGlue 0.12) in experimental\: its exe, settings defaults and the modules it loads. Not the
+# Vulkan, null-GPU or XInput modules (untested) nor TracyClient.dll (nothing imports it).
+$ExperimentalBuild = Join-Path $Root 'core012\out\build\win-amd64\Release'
+$ExperimentalFiles = @('geometry_wars_retro_evolved_2.exe', 'geometry_wars_retro_evolved_2.toml', 'SDL3.dll', 'rexapp.dll',
+    'rexapu.dll', 'rexapu-sdl3.dll', 'rexbase.dll', 'rexfilesystem.dll', 'rexgpu.dll', 'rexgpu-xenos-d3d12.dll', 'rexhid.dll',
+    'rexhid-sdl3.dll', 'rexkernel.dll', 'rexppc.dll', 'rexui.dll', 'rexui-sdl3.dll', 'rexxam.dll', 'rexxbdm.dll')
 $AssetFiles = @('assets\launcher\header-art.png', 'assets\controls\controller_kbm.tga', 'assets\benchmark\benchmark.gw2demo')
 # The example custom modes and the template: each a folder with one mode.toml.
 $ModeFolders = @(Get-ChildItem -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'assets\modes') -Directory | ForEach-Object { "assets\modes\$($_.Name)" })
@@ -75,8 +84,10 @@ function Test-ReleaseFolder([string]$Dir) {
         }
         $parts = $relative -split '\\'
         if ($parts.Count -eq 1) {
-            if ($item.PSIsContainer) { if ($item.Name -notin @('licenses', 'assets')) { $problems.Add("unexpected folder: $relative") } }
+            if ($item.PSIsContainer) { if ($item.Name -notin @('licenses', 'assets', 'experimental')) { $problems.Add("unexpected folder: $relative") } }
             elseif ($RootFiles -notcontains $item.Name) { $problems.Add("unexpected file: $relative") }
+        } elseif ($parts[0] -eq 'experimental') {
+            if ($item.PSIsContainer -or $parts.Count -ne 2 -or $ExperimentalFiles -notcontains $item.Name) { $problems.Add("unexpected item: $relative") }
         } elseif ($parts[0] -eq 'assets') {
             if ($item.PSIsContainer) {
                 if ($relative -notin (@('assets\launcher', 'assets\controls', 'assets\benchmark', 'assets\modes') + $ModeFolders)) { $problems.Add("unexpected folder: $relative") }
@@ -92,6 +103,9 @@ function Test-ReleaseFolder([string]$Dir) {
     }
     foreach ($leaf in $LicenseFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $base "licenses\$leaf") -PathType Leaf)) { $problems.Add("missing: licenses\$leaf") }
+    }
+    foreach ($leaf in $ExperimentalFiles) {
+        if (-not (Test-Path -LiteralPath (Join-Path $base "experimental\$leaf") -PathType Leaf)) { $problems.Add("missing: experimental\$leaf") }
     }
     foreach ($asset in $AssetFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $base $asset) -PathType Leaf)) { $problems.Add("missing: $asset") }
@@ -129,6 +143,11 @@ if (-not $SkipBuild) {
     $build = @{ Config = 'Release'; BuildDir = $ReleaseBuild }
     if ($Clean) { $build.Clean = $true }
     & (Join-Path $PSScriptRoot 'build.ps1') @build
+    if (-not $RexGlue012Source) { throw 'Pass -RexGlue012Source (or set GW2_REXGLUE012_SOURCE) to build the PC Plus 2.0 engine' }
+    & (Join-Path $PSScriptRoot 'build-experimental.ps1') -Source $RexGlue012Source -Configure
+}
+foreach ($leaf in $ExperimentalFiles) {
+    if (-not (Test-Path (Join-Path $ExperimentalBuild $leaf))) { throw "2.0 engine build output is missing $leaf" }
 }
 
 # The same check the normal build makes: tools\rexglue matches this branch's patches and the release build uses it.
@@ -151,6 +170,9 @@ foreach ($leaf in @('rexruntime.dll', 'rexgpu-xenos.dll')) {
     $installed = (Get-FileHash (Join-Path $Sdk $leaf) -Algorithm SHA256).Hash
     if ($built -ne $installed) { throw "$leaf is not the file installed in tools\rexglue" }
 }
+$experimental_dir = Join-Path $Stage 'experimental'
+New-Item -ItemType Directory $experimental_dir | Out-Null
+foreach ($leaf in $ExperimentalFiles) { Copy-Item (Join-Path $ExperimentalBuild $leaf) $experimental_dir }
 $RootLicense = Join-Path $Root 'LICENSE'
 if (-not (Test-Path -LiteralPath $RootLicense -PathType Leaf)) { throw "Missing project license: $RootLicense" }
 Copy-Item -LiteralPath $RootLicense $Stage

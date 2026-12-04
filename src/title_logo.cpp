@@ -240,7 +240,7 @@ bool StampTitleLogo(TgaImage& image, std::string* why) {
   return true;
 }
 
-TitleLogoInstall InstallTitleLogo(const std::filesystem::path& game_data_root) {
+TitleLogoInstall InstallTitleLogo(const std::filesystem::path& game_data_root, bool may_write) {
   TitleLogoInstall result;
   g_ready = false;
   const std::filesystem::path source = game_data_root / kTitleLogoSource;
@@ -254,6 +254,10 @@ TitleLogoInstall InstallTitleLogo(const std::filesystem::path& game_data_root) {
   const std::string wanted = EncodeTga(*image);
   std::error_code error;
   if (!std::filesystem::is_regular_file(target, error) || ReadAll(target) != wanted) {
+    if (!may_write) {
+      result.detail = target.string() + " is missing or not current";
+      return result;
+    }
     const std::filesystem::path staging = target.string() + ".tmp";
     {
       std::ofstream out(staging, std::ios::binary | std::ios::trunc);

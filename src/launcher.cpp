@@ -36,6 +36,7 @@
 #include "benchmark.h"
 #include "cheats.h"
 #include "diagnostics.h"
+#include "engine_choice.h"
 #include "dpi.h"
 #include "frame_limiter.h"
 #include "game_files.h"
@@ -55,6 +56,8 @@
 #include "log_filter.h"
 #include "update_config.h"
 #include "updater/update_ui.h"
+
+REXCVAR_DEFINE_DOUBLE(gw2_test_launcher_play, 0.0, "Test", "Tests only: press the launcher's Play this many seconds after it shows");
 
 namespace gw2 {
 namespace {
@@ -76,6 +79,9 @@ constexpr char kAuthorText[] = "BY OMENHACHI";
 // PC Plus builds on saulob's port, credited beside the author.
 constexpr char kOriginalAuthorUrl[] = "https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled";
 constexpr char kOriginalAuthorText[] = "   \xC2\xB7   ORIGINAL PORT BY SAULOB";
+constexpr char kClassicEngineHelp[] =
+    "PC Plus 2.0 plays on a newer, smoother engine. If it gives you trouble, turn this on to play on the Classic engine "
+    "(1.5's). Your save, scores and settings are the same either way.";
 constexpr char kShowLauncherHelp[] = "Off starts the game directly. Hold Shift while starting to bring it back.";
 constexpr char kWindowSizeHelp[] =
     "The game window's size in Windowed mode. A new window: the game restarts once when you press Play.";
@@ -292,6 +298,16 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     updater_ = std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(PortFolder()));
     updater_->StartCheck();
     RestorePlacement();
+    // 2.0 never reached its main menu last time: say so once, and Play tries again unless Classic Engine is turned on.
+    if (engine_choice::DidNotStartLastTime(paths_.user_data_root)) {
+      engine_choice::ClearStarting(paths_.user_data_root);
+      if (PlaysOnNewEngine()) {
+        REXLOG_WARN("PC Plus 2.0 did not reach its main menu last time");
+        launcher_->SetStatus("PC Plus 2.0 didn't start last time. Press Play to try again, or turn on Classic Engine "
+                             "on the Play page to play on the older one.",
+                             30.0);
+      }
+    }
     REXLOG_INFO("Launcher shown {} the runtime", game_.runtime ? "after" : "before");
   }
 
@@ -310,6 +326,11 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       nav_taken_ = true;
     }
     gamepad_.Update(io);
+    // Tests only: press Play from inside, since input posted to the window never reaches the launcher.
+    if (const double at = REXCVAR_GET(gw2_test_launcher_play); at > 0 && !test_played_ && ImGui::GetTime() >= at) {
+      test_played_ = true;
+      RequestPlay();
+    }
     if (play_.starting() && ImGui::GetTime() - play_started_ >= kPlayFeedbackSeconds) {
       StartGame();
       return;
@@ -376,6 +397,8 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   }
 
   // PLAY saves the settings once here, and only then starts the transition. A failed save keeps the launcher open.
+  bool test_played_ = false;
+
   void RequestPlay() {
     if (play_.starting() || install_.running()) {
       return;
@@ -398,6 +421,10 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
 
   // After the transition: applies the pending settings, then starts the game here or in a new window.
   void StartGame() {
+    if (PlaysOnNewEngine()) {
+      StartNewEngine();
+      return;
+    }
     const bool applied_restart = settings_.Apply();
     if (settings_.WindowChanged() || applied_restart) {
       if (callbacks_.restart && callbacks_.restart()) {
@@ -721,7 +748,33 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       }
     }
     ui.Toggle("Show this launcher", kShowLauncherHelp, kShowLauncherKey, true, "Off", "On");
+    if (!ExperimentalExe().empty()) {
+      ui.Toggle("Classic Engine (In Case Newer Gives Issues)", kClassicEngineHelp, engine_choice::kClassicEngineKey,
+                false, "Off", "On");
+    }
     ui.EndRows();
+  }
+
+  // Whether Play starts PC Plus 2.0's engine: it is here and the Classic Engine row is off.
+  bool PlaysOnNewEngine() const {
+    return !ExperimentalExe().empty() && !settings_.GetBool(engine_choice::kClassicEngineKey, false);
+  }
+
+  // Play on 2.0 (the settings already saved): starts its engine on this save and closes, marking the start so the next
+  // launch can tell if it never reached its main menu.
+  void StartNewEngine() {
+    SavePlacement(placement_.Flush());
+    engine_choice::MarkStarting(paths_.user_data_root);
+    engine_choice::ReleaseLock();  // 2.0 never waits on this launcher's shutdown
+    if (!StartExperimental(paths_.game_dir, paths_.user_data_root, benchmark::RelaunchArgs())) {
+      engine_choice::ClearStarting(paths_.user_data_root);
+      engine_choice::TakeLock(paths_.user_data_root, 10000);
+      play_.Cancel();
+      launcher_->SetStatus("Could not start PC Plus 2.0. Turn on Classic Engine to play meanwhile.", 8.0);
+      return;
+    }
+    REXLOG_INFO("Started PC Plus 2.0's engine; closing");
+    Finish(callbacks_.quit);
   }
 
   void PageDisplay(trg::Ui& ui) {
@@ -896,12 +949,14 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     ui.Combo("Render resolution",
              "Draw resolution scale for both axes. Higher is sharper and costs more GPU time. Window size is separate.",
              kRenderScaleKey, "1", ToTrgOptions(RenderScaleChoices(SelectedAspectRatio())));
-    ui.Combo("Internal render resolution",
-             "Draws the game at a share of the render resolution, then scales it up. Lower values reduce GPU work "
-             "but are less sharp.",
-             kInternalRenderScaleKey, "100",
-             ToTrgOptions(InternalRenderScaleChoices(settings_.GetInt(kRenderScaleKey, 1),
-                                                     settings_.GetInt(kInternalRenderScaleKey, 100))));
+    if (!PlaysOnNewEngine()) {  // the Classic engine's alone
+      ui.Combo("Internal render resolution",
+               "Draws the game at a share of the render resolution, then scales it up. Lower values reduce GPU work "
+               "but are less sharp.",
+               kInternalRenderScaleKey, "100",
+               ToTrgOptions(InternalRenderScaleChoices(settings_.GetInt(kRenderScaleKey, 1),
+                                                       settings_.GetInt(kInternalRenderScaleKey, 100))));
+    }
     ui.Choice("Render path",
               "How the Xbox 360's graphics memory is reproduced. Fast is quicker on most graphics; Compatible draws "
               "at 100% internal resolution. A change restarts the game once when you press Play.",
