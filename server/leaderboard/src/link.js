@@ -124,9 +124,10 @@ async function claim(env, token, text) {
     moved.push(s.mode);
     writes.push(
       env.DB.prepare(
-        "INSERT INTO scores (player_id, mode, score, input, version, updated, verified) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) " +
-          "ON CONFLICT (player_id, mode) DO UPDATE SET score = ?3, input = ?4, version = ?5, updated = ?6, verified = ?7",
-      ).bind(target, s.mode, s.score, s.input, s.version, s.updated, s.verified),
+        "INSERT INTO scores (player_id, mode, score, input, version, updated, verified, build) " +
+          "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT (player_id, mode) DO UPDATE SET score = ?3, input = ?4, " +
+          "version = ?5, updated = ?6, verified = ?7, build = ?8",
+      ).bind(target, s.mode, s.score, s.input, s.version, s.updated, s.verified, s.build),
       env.DB.prepare("DELETE FROM replay_pieces WHERE player_id = ? AND mode = ?").bind(target, s.mode),
       env.DB.prepare("DELETE FROM replays WHERE player_id = ? AND mode = ?").bind(target, s.mode),
       env.DB.prepare("UPDATE replay_pieces SET player_id = ? WHERE player_id = ? AND mode = ?").bind(target, mine, s.mode),

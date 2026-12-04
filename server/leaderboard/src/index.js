@@ -1,6 +1,6 @@
 // Geometry Wars 2 PC Plus online leaderboards: a Cloudflare Worker over a D1 database (schema.sql).
 //
-//   POST   /v1/scores          {token, name, mode, score, input, version}  best score per player and mode
+//   POST   /v1/scores          {token, name, mode, score, input, version[, build]}  best score per player and mode
 //   GET    /v1/boards/:mode    ?from=1&count=10                            ranked rows
 //   DELETE /v1/players         {token}                                     removes the player and every score
 //   POST   /v1/replays/:mode   Authorization: Bearer <token>, a .gw2demo   the replay of the player's best run
@@ -27,6 +27,9 @@ const GAME_MODES = 6;
 const NAME = /^[A-Za-z0-9 _.\-]{1,15}$/;
 const TOKEN = /^[0-9a-f]{64}$/;
 const INPUTS = new Set(["mouse", "keyboard", "controller"]);
+// Which build of a version set a score, when not the main game: "rexglue-0.12" for the Experimental build. Kept with
+// the score so a fault in one build can be found and its scores reviewed or removed. Absent means the main game.
+const BUILD = /^[a-z0-9][a-z0-9.\-]{0,23}$/;
 // Builds older than this are refused, in case scoring ever changes. Before 1.0.1, watching a replay to its end sent its
 // score as the viewer's own, so every board needs 1.0.1 or newer.
 const MIN_VERSION = [1, 0, 1];
@@ -128,11 +131,13 @@ async function submitScore(request, env, ctx) {
   const body = await readJson(request);
   if (!body || typeof body !== "object") return error(400, "expected a JSON body");
   const { token, name, mode, score, input, version } = body;
+  const build = body.build ?? "";
   if (typeof token !== "string" || !TOKEN.test(token)) return error(400, "bad token");
   if (typeof name !== "string" || !NAME.test(name) || name.trim() !== name) return error(400, "bad name");
   if (!Number.isInteger(mode) || mode < 0 || mode >= MODES) return error(400, "bad mode");
   if (!Number.isSafeInteger(score) || score < 0 || score > MAX_SCORE[mode]) return error(400, "bad score");
   if (!INPUTS.has(input)) return error(400, "bad input");
+  if (build !== "" && (typeof build !== "string" || !BUILD.test(build))) return error(400, "bad build");
   if (!versionAllowed(version, minimumFor(mode, mode >= GAME_MODES ? MASTER_MIN_VERSION : MIN_VERSION))) {
     return error(426, "please update Geometry Wars 2 PC Plus");
   }
@@ -148,7 +153,7 @@ async function submitScore(request, env, ctx) {
   const player = await env.DB.prepare("SELECT last_submit FROM players WHERE id = ?").bind(id).first();
   if (player && now - player.last_submit < SUBMIT_INTERVAL_SECONDS) return error(429, "too many submissions");
   if (score > (await reviewLimits(env))[mode]) {
-    return await holdForReview(env, ctx, { id, name, mode, score, input, version, now });
+    return await holdForReview(env, ctx, { id, name, mode, score, input, version, build, now });
   }
 
   await env.DB.batch([
@@ -157,10 +162,10 @@ async function submitScore(request, env, ctx) {
         "ON CONFLICT (id) DO UPDATE SET name = ?2, last_submit = ?3",
     ).bind(id, name, now),
     env.DB.prepare(
-      "INSERT INTO scores (player_id, mode, score, input, version, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6) " +
-        "ON CONFLICT (player_id, mode) DO UPDATE SET score = ?3, input = ?4, version = ?5, updated = ?6, verified = 0 " +
-        "WHERE excluded.score > scores.score",
-    ).bind(id, mode, score, input, version, now),
+      "INSERT INTO scores (player_id, mode, score, input, version, updated, build) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) " +
+        "ON CONFLICT (player_id, mode) DO UPDATE SET score = ?3, input = ?4, version = ?5, updated = ?6, build = ?7, " +
+        "verified = 0 WHERE excluded.score > scores.score",
+    ).bind(id, mode, score, input, version, now, build),
   ]);
   const best = await env.DB.prepare("SELECT score FROM scores WHERE player_id = ? AND mode = ?").bind(id, mode).first();
   await pruneReplays(env, mode); // a new best makes the player's old replay stale, and can push another's out
@@ -186,7 +191,7 @@ export function validLimits(limits) {
 // A score past its board's limit waits for a reviewer. The answer is still 200, so the game asks nothing more of it than
 // usual: `replay` makes it share the run's replay (when the player shares replays), and `review` says it is waiting,
 // for a build that can tell the player. The board best stays as it was meanwhile.
-async function holdForReview(env, ctx, { id, name, mode, score, input, version, now }) {
+async function holdForReview(env, ctx, { id, name, mode, score, input, version, build, now }) {
   await env.DB.prepare(
     "INSERT INTO players (id, name, created, last_submit) VALUES (?1, ?2, ?3, ?3) " +
       "ON CONFLICT (id) DO UPDATE SET name = ?2, last_submit = ?3",
@@ -213,11 +218,11 @@ async function holdForReview(env, ctx, { id, name, mode, score, input, version, 
   await env.DB.batch([
     env.DB.prepare("DELETE FROM review_pieces WHERE player_id = ? AND mode = ?").bind(id, mode),
     env.DB.prepare(
-      "INSERT INTO reviews (player_id, mode, score, input, version, submitted, status) " +
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending') ON CONFLICT (player_id, mode) DO UPDATE SET score = ?3, " +
-        "input = ?4, version = ?5, submitted = ?6, status = 'pending', decided = NULL, decided_by = NULL, " +
+      "INSERT INTO reviews (player_id, mode, score, input, version, submitted, status, build) " +
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7) ON CONFLICT (player_id, mode) DO UPDATE SET score = ?3, " +
+        "input = ?4, version = ?5, submitted = ?6, build = ?7, status = 'pending', decided = NULL, decided_by = NULL, " +
         "replay_game = NULL, replay_size = NULL, replay_pieces = NULL, replay_uploaded = NULL",
-    ).bind(id, mode, score, input, version, now),
+    ).bind(id, mode, score, input, version, now, build),
   ]);
   const player = await env.DB.prepare("SELECT hidden FROM players WHERE id = ?").bind(id).first();
   if (!player?.hidden) announcePassed(env, ctx, name, mode, score, (await reviewLimits(env))[mode]);

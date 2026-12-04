@@ -299,6 +299,19 @@ console.log("replays");
 
     check((await (await admin(`/players?q=${rexId}`)).json()).players.some((p) => p.id === rexId), "a player search by id finds them");
 
+    // Which build set a score (the Experimental build sends one; the main game sends none), kept for reviewers.
+    const builder = token();
+    players.push(builder);
+    check((await score(builder, "Builder", 1, 5000, { build: "Bad Build!" })).status === 400, "a malformed build is refused");
+    check((await score(builder, "Builder", 1, 5000, { build: 12 })).status === 400, "and a build that isn't text");
+    const built = await score(builder, "Builder", 1, 5000, { build: "rexglue-0.12" });
+    check(built.status === 200, "a score with a build is taken");
+    const bests = async () => (await (await admin(`/players?q=${built.body.id}`)).json()).players[0]?.scores ?? [];
+    check((await bests()).find((x) => x.mode === 1)?.build === "rexglue-0.12", "and the build is kept with it");
+    await pause();
+    check((await score(builder, "Builder", 1, 6000)).status === 200, "a higher one from the main game is taken");
+    check((await bests()).find((x) => x.mode === 1)?.build === "", "and the best is the main game's again");
+
     // An approved run counts as proof without a replay (runs past an hour have none): it takes its place in the top 10.
     const lena = token();
     players.push(lena);

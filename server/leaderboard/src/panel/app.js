@@ -147,7 +147,7 @@ function runCard(run) {
       fact("Player", run.name),
       fact("Their best on the board", run.board_best ? whole(run.board_best) : "none yet"),
       fact("Played with", run.input),
-      fact("Version", run.version),
+      fact("Version", run.build ? `${run.version} (${run.build})` : run.version),
       fact("Sent", when(run.submitted)),
       run.status === "rejected" ? fact("Rejected", `${when(run.decided)} by ${run.decided_by}`) : null),
     replayPart(run),

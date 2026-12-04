@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS scores (
   score INTEGER NOT NULL,
   input TEXT NOT NULL,               -- mouse, keyboard or controller: lets boards be split later
   version TEXT NOT NULL,             -- the PC Plus version that set the score
+  build TEXT NOT NULL DEFAULT '',    -- which build of it, when not the main game: rexglue-0.12 (Experimental)
   updated INTEGER NOT NULL,
   verified INTEGER NOT NULL DEFAULT 0, -- 1: a reviewer approved it, which counts as proof for the top 10 like a replay
   PRIMARY KEY (player_id, mode)
@@ -55,6 +56,7 @@ CREATE TABLE IF NOT EXISTS reviews (
   score INTEGER NOT NULL,
   input TEXT NOT NULL,
   version TEXT NOT NULL,
+  build TEXT NOT NULL DEFAULT '',    -- as in scores
   submitted INTEGER NOT NULL,        -- unix seconds: the board's tie order once approved
   status TEXT NOT NULL,              -- pending or rejected
   decided INTEGER,

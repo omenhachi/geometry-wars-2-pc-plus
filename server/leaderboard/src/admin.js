@@ -104,7 +104,7 @@ export async function handleAdmin(request, env, url, ctx) {
 
 async function listReviews(env) {
   const { results } = await env.DB.prepare(
-    "SELECT r.player_id AS id, p.name, p.hidden, r.mode, r.score, r.input, r.version, r.submitted, r.status, " +
+    "SELECT r.player_id AS id, p.name, p.hidden, r.mode, r.score, r.input, r.version, r.build, r.submitted, r.status, " +
       "r.decided, r.decided_by, r.replay_game, r.replay_size, r.replay_uploaded, " +
       "(SELECT s.score FROM scores s WHERE s.player_id = r.player_id AND s.mode = r.mode) AS board_best " +
       "FROM reviews r JOIN players p ON p.id = r.player_id " +
@@ -181,10 +181,10 @@ async function decide(request, env, ctx, admin, { mode, id }) {
   const becomesBest = !best || r.score > best.score;
   const writes = [
     env.DB.prepare(
-      "INSERT INTO scores (player_id, mode, score, input, version, updated, verified) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1) " +
-        "ON CONFLICT (player_id, mode) DO UPDATE SET score = ?3, input = ?4, version = ?5, updated = ?6, verified = 1 " +
-        "WHERE excluded.score > scores.score",
-    ).bind(id, mode, r.score, r.input, r.version, r.submitted),
+      "INSERT INTO scores (player_id, mode, score, input, version, updated, verified, build) " +
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7) ON CONFLICT (player_id, mode) DO UPDATE SET score = ?3, input = ?4, " +
+        "version = ?5, updated = ?6, verified = 1, build = ?7 WHERE excluded.score > scores.score",
+    ).bind(id, mode, r.score, r.input, r.version, r.submitted, r.build),
   ];
   // Only a new best's replay is kept: a run below a newer best would replace, then lose, the replay of that best.
   if (r.replay_size !== null && becomesBest) {
@@ -260,7 +260,7 @@ async function findPlayers(env, q) {
   const ids = players.map((p) => p.id);
   const marks = ids.map(() => "?").join(",");
   const { results: scores } = await env.DB.prepare(
-    "SELECT s.player_id AS id, s.mode, s.score, s.input, s.version, s.updated, r.size AS replay FROM scores s " +
+    "SELECT s.player_id AS id, s.mode, s.score, s.input, s.version, s.build, s.updated, r.size AS replay FROM scores s " +
       "LEFT JOIN replays r ON r.player_id = s.player_id AND r.mode = s.mode AND r.score = s.score " +
       `WHERE s.player_id IN (${marks}) ORDER BY s.mode`,
   ).bind(...ids).all();
