@@ -43,6 +43,16 @@ std::vector<Press> Parse(const std::string& script) {
       presses.push_back({at, 0, name == "lmb" ? 2 : 3});
       continue;
     }
+    if (name == "rt") {
+      presses.push_back({at, 0, 6});
+      continue;
+    }
+    if (name.size() > 2 && (name.starts_with("ls") || name.starts_with("rs")) && name.find('x') != std::string::npos) {
+      const size_t x = name.find('x');
+      presses.push_back({at, 0, name[0] == 'l' ? 4 : 5, float(std::atof(name.substr(2, x - 2).c_str())),
+                         float(std::atof(name.substr(x + 1).c_str()))});
+      continue;
+    }
     if (name.size() > 1 && name[0] == 'm' && name.find('x') != std::string::npos) {
       const size_t x = name.find('x');
       presses.push_back({at, 0, 1, float(std::atof(name.substr(1, x - 1).c_str())),
@@ -74,7 +84,14 @@ void Service(const std::function<void(const Press&)>& mouse) {
     REXLOG_INFO("Test pad: crashing on purpose");
     *static_cast<volatile int*>(nullptr) = 1;
   }
-  if (press.mouse == 0) {
+  if (press.mouse == 6) {
+    aim::PulseTestTrigger();
+  } else if (press.mouse == 4 || press.mouse == 5) {
+    static float sticks[4] = {};
+    sticks[press.mouse == 4 ? 0 : 2] = press.x;
+    sticks[press.mouse == 4 ? 1 : 3] = press.y;
+    aim::HoldTestSticks(int16_t(sticks[0]), int16_t(sticks[1]), int16_t(sticks[2]), int16_t(sticks[3]));
+  } else if (press.mouse == 0) {
     aim::PulseButtons(press.buttons);
   } else if (mouse) {
     mouse(press);

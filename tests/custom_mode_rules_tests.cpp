@@ -573,7 +573,25 @@ void PinnedIds() {
 
 }  // namespace
 
+// Where PC Plus's modes draw their own bomb rings: King, Pacifism and Waves always, the others on a last ship that
+// won't come back.
+void BombRings() {
+  for (uint32_t lives : {0u, 3u}) {
+    for (bool respawns : {false, true}) {
+      CHECK(!HudShowsBombs(3, lives, respawns) && !HudShowsBombs(4, lives, respawns) && !HudShowsBombs(5, lives, respawns));
+    }
+  }
+  CHECK(HudShowsBombs(0, 0, true));    // Deadline: unlimited ships
+  CHECK(!HudShowsBombs(0, 0, false));  // Master Deadline
+  CHECK(!HudShowsBombs(1, 0, false));  // Master Evolved, or Evolved's last ship
+  CHECK(HudShowsBombs(1, 2, false) && HudShowsBombs(2, 1, false));
+  CHECK(!HudShowsBombs(2, 0, false));
+  CHECK(BombsUsable(0) && BombsUsable(1) && BombsUsable(2));
+  CHECK(!BombsUsable(3) && !BombsUsable(4) && !BombsUsable(5));
+}
+
 int main() {
+  BombRings();
   PinnedIds();
   PurePacifism();
   Strictness();

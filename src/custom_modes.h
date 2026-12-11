@@ -66,14 +66,24 @@ struct Master {
   custom_mode::Mode mode;
 };
 const std::vector<Master>& Masters();
-// The Master mode of a base mode (0 Deadline, 1 Evolved), or none.
+// The Master mode of a base mode (0 Deadline, 1 Evolved), or none; never Ironman, which plays all six.
 const Master* MasterFor(uint32_t base);
+// The Master mode on a board (boards.h), or none.
+const Master* MasterOnBoard(uint32_t board);
 void PlayMaster(const Master& master);
 
-// The board a Master mode's score goes to, and its base mode (whose score write it replaces).
+// The board a Master mode's score goes to, and its base mode (whose score write it replaces). Ironman's is the mode its
+// runs end in, Sequence.
 struct Board {
   uint32_t base;
   uint32_t board;
+  bool every_view = false;  // Ironman: every mode's view reads its board (it plays all six), not only `base`'s
+
+  // The board to read for the game's view of mode `view`, or none: that mode's own.
+  std::optional<uint32_t> For(uint32_t view) const {
+    if (view == base || (every_view && view < 6)) return board;
+    return std::nullopt;
+  }
 };
 std::optional<Board> OwnBoard();
 
@@ -81,6 +91,7 @@ struct Current {
   custom_mode::Mode mode;
   std::string id;
   std::optional<uint32_t> board;  // a Master mode: its own board
+  bool ironman = false;     // Ironman (ironman.h): the six modes as one game
   bool replay = false;      // a replay of a custom run is playing
   uint32_t round = 0;       // counts the rounds begun in this mode, for the title card
   double elapsed = 0;       // game seconds in play this round
@@ -95,9 +106,12 @@ bool InfiniteBombs();
 bool LivesLimited();
 // The game simulated a tick a moment ago: a round is in play, not paused and not in the menus.
 bool Ticking();
+// The bombs to draw where the HUD shows none (custom_mode_rules.h HudShowsBombs), as of the last tick; -1: none.
+int HudBombs();
 
-// A replay starts: its custom mode, or none for an official run. Called by demo.cpp as it starts one.
-void ForReplay(std::optional<custom_mode::Mode> mode);
+// A replay starts: its custom mode, or none for an official run, and whether it's an Ironman run. Called by demo.cpp
+// as it starts one.
+void ForReplay(std::optional<custom_mode::Mode> mode, bool ironman = false);
 
 // Formats a score of this mode: points, or a time.
 std::string ScoreText(const custom_mode::Rules& rules, uint64_t score);

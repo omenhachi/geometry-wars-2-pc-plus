@@ -1,7 +1,8 @@
 // Feeds the results screen's run from the game's own events. Single-player runs only: player 0's record.
 //
 // The run's clock is the round's elapsed time (a float the simulation advances, so pauses stop it), and its score is
-// player 0's 64-bit score.
+// player 0's 64-bit score. An Ironman run (ironman.h) is one run through its six modes: each mode's round adds to the
+// clock, and only the last mode's end (or a quit) ends the run.
 
 #include "run_stats_hooks.h"
 
@@ -18,6 +19,7 @@
 #include "deadline_rank.h"
 #include "demo.h"
 #include "guest_memory.h"
+#include "ironman.h"
 #include "king_records.h"
 #include "player_records.h"
 #include "progression.h"
@@ -42,8 +44,9 @@ float LoadF(const uint8_t* base, uint32_t at) {
   return value;
 }
 
+// The run's clock: the round's, after an Ironman run's earlier modes.
 float Elapsed(const uint8_t* base) {
-  return LoadF(base, kElapsedAddress);
+  return LoadF(base, kElapsedAddress) + ironman::EarlierTime();
 }
 
 int64_t Score(const uint8_t* base) {
@@ -67,6 +70,10 @@ void Report(const char* why, const uint8_t* base, bool finished) {
   g_reported = true;
   g_run.Finish();
   g_results = g_run;
+  if (!ironman::RunCounts()) {  // an Ironman run quit counts for nothing
+    REXLOG_INFO("Run stats ({}): an Ironman run quit, not kept", why);
+    return;
+  }
   if (finished) {
     custom_modes::OnRunEnd(base);
     demo::OnRunEnd(base);
@@ -85,6 +92,11 @@ bool LocalPlayer(const uint8_t* base, uint32_t player) {
 
 void OnRoundStart(const uint8_t* base) {
   std::lock_guard lock(g_mutex);
+  if (ironman::Switching()) {  // the next mode of the same run
+    REXLOG_INFO("Run stats: Ironman goes on in mode {}, run clock {:.2f}", LoadBE32(base, king::kModeAddress),
+                Elapsed(base));
+    return;
+  }
   Report("a new round started", base, false);
   progression::OnRoundStart();
   const uint32_t mode = LoadBE32(base, king::kModeAddress);
@@ -119,7 +131,7 @@ void OnDeath(const uint8_t* base, uint32_t player, bool final_life) {
   // Deadline has unlimited lives, so every death there looks like the last: its runs end on the timer, unless a
   // custom mode sets its ships. Other modes can have a timer too (a custom mode's time limit), and their last death
   // still ends the run.
-  if (final_life &&
+  if (final_life && ironman::ModeEndIsRunEnd() &&
       (LoadBE32(base, king::kModeAddress) != deadline_rank::kDeadlineMode || custom_modes::LivesLimited())) {
     REXLOG_INFO("Run stats: final life lost at {:.1f}s", Elapsed(base));
     Report("final life lost", base, true);
@@ -134,12 +146,12 @@ void OnBomb(const uint8_t* base, uint32_t player) {
 
 void OnHud(const uint8_t* base) {
   if (LoadBE32(base, players::kPlayerCountAddress) != 1) return;
-  const float elapsed = Elapsed(base), limit = LoadF(base, kLimitAddress);
+  const float round = LoadF(base, kElapsedAddress), elapsed = Elapsed(base), limit = LoadF(base, kLimitAddress);
   std::lock_guard lock(g_mutex);
   g_last_hud = std::chrono::steady_clock::now();
   g_run.Multiplier(LoadBE32(base, players::kFirstRecordAddress + players::kMultiplierOffset));
   g_run.Observe(elapsed, Score(base));
-  if (!g_timer_logged && limit > 0 && elapsed >= limit) {
+  if (!g_timer_logged && limit > 0 && round >= limit && ironman::ModeEndIsRunEnd()) {
     g_timer_logged = true;
     REXLOG_INFO("Run stats: the round timer ran out at {:.1f}s", elapsed);
     Report("timer ran out", base, true);
@@ -173,6 +185,7 @@ REX_HOOK_RAW(sub_8203E538) {
   __imp__sub_8203E538(ctx, base);
   gw2::custom_modes::OnRoundStart(base);
   gw2::run::OnRoundStart(base);
+  gw2::ironman::AfterRoundStart(base);  // last: the others ask whether this round is Ironman's next mode
 }
 
 // The Game Over screen's body (Final Score, Previous Scores and Best This Session), every frame it shows: the results

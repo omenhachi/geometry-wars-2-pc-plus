@@ -1,7 +1,7 @@
 // The results' pilot card (progression_overlay.h): either side of the Game Over screen's Final Score, the XP the run
 // earned counting up into the level bar (a level-up flashes and bursts), and on the other side what changed: tiers
-// climbed, bounties finished, rewards unlocked, one after another. It takes no input, so the game's buttons work at
-// once, and it shows whether or not the results panel does.
+// climbed, bounties finished, rewards unlocked, one after another; a few seconds later it fades, leaving the score
+// clear. It takes no input, so the game's buttons work at once, and it shows whether or not the results panel does.
 
 #include "progression_overlay.h"
 
@@ -32,6 +32,8 @@ namespace ui = gw2::progression_ui;
 
 constexpr double kCount = 1.4;   // the XP counts up over this
 constexpr double kStep = 0.45;   // between the changes on the right
+constexpr double kHold = 4.0;    // once everything has landed it stays this long, then fades, leaving the score clear
+constexpr double kFade = 0.8;
 
 std::string_view KindName(pr::RewardKind kind) {
   switch (kind) {
@@ -91,10 +93,16 @@ class PilotCard final : public rex::ui::ImGuiDialog {
     const float u = ch / 100.0f;
     ImDrawList* draw = ImGui::GetForegroundDrawList();
     const float in = float(std::clamp(t / 0.3, 0.0, 1.0));
-    const float ease = 1.0f - (1.0f - in) * (1.0f - in);
+    const float slide = 1.0f - (1.0f - in) * (1.0f - in);
+    // The XP counted and the last change shown, it holds, then fades for good: a screenshot of the score is clear.
+    const double landed =
+        std::max(0.25 + kCount, lines_.empty() ? 0.0 : 0.5 + kStep * double(lines_.size() - 1) + 0.2);
+    const float fade = float(std::clamp(1.0 - (t - landed - kHold) / kFade, 0.0, 1.0));
+    if (fade <= 0.0f) return;
+    const float ease = slide * fade;  // every alpha; the slide alone moves the cards in
 
     // Left of the Final Score: the level and its bar, the XP counting up.
-    const ImVec2 l0(origin.x + cw * (0.065f - 0.03f * (1.0f - ease)), origin.y + ch * 0.195f);
+    const ImVec2 l0(origin.x + cw * (0.065f - 0.03f * (1.0f - slide)), origin.y + ch * 0.195f);
     const ImVec2 l1(l0.x + cw * 0.30f, origin.y + ch * 0.315f);
     draw->AddRectFilled(l0, l1, Rgba(0.02f, 0.03f, 0.08f, 0.88f * ease), u);
     TileGrid(draw, l0, l1, u, ease);
@@ -129,23 +137,23 @@ class PilotCard final : public rex::ui::ImGuiDialog {
     if (since_up < 1.6) {
       const float k = float(since_up / 1.6);
       const ImVec2 c((l0.x + l1.x) * 0.5f, (l0.y + l1.y) * 0.5f);
-      draw->AddRectFilled(l0, l1, Rgba(1, 1, 1, 0.25f * (1.0f - k)), u);
+      draw->AddRectFilled(l0, l1, Rgba(1, 1, 1, 0.25f * (1.0f - k) * fade), u);
       for (int i = 0; i < 16; ++i) {  // the burst
         const float a = 6.2831853f * float(i) / 16.0f;
         const float r0 = u * (2.0f + 30.0f * k), r1 = r0 + u * 3.0f;
         draw->AddLine(ImVec2(c.x + std::cos(a) * r0, c.y + std::sin(a) * r0 * 0.5f),
-                      ImVec2(c.x + std::cos(a) * r1, c.y + std::sin(a) * r1 * 0.5f), Theme(i * 0.06, 1.0f - k),
+                      ImVec2(c.x + std::cos(a) * r1, c.y + std::sin(a) * r1 * 0.5f), Theme(i * 0.06, (1.0f - k) * fade),
                       u * 0.35f);
       }
       const std::string up = "LEVEL UP";
       const float usize = u * 4.0f * (1.0f + 0.15f * (1.0f - k));
       line_font::GameText(draw, ImVec2(c.x - line_font::GameWidth(up, usize) * 0.5f, l1.y + u * 0.6f), usize, up,
-                          Rgba(1, 1, 1, 1.0f - k * k), std::max(1.5f, usize * 0.09f));
+                          Rgba(1, 1, 1, (1.0f - k * k) * fade), std::max(1.5f, usize * 0.09f));
     }
 
     // Right of the Final Score: what changed, one by one, loudest last.
     if (lines_.empty()) return;
-    const ImVec2 r0(origin.x + cw * (0.635f + 0.03f * (1.0f - ease)), origin.y + ch * 0.195f);
+    const ImVec2 r0(origin.x + cw * (0.635f + 0.03f * (1.0f - slide)), origin.y + ch * 0.195f);
     const ImVec2 r1(origin.x + cw * 0.935f, origin.y + ch * 0.315f);
     draw->AddRectFilled(r0, r1, Rgba(0.02f, 0.03f, 0.08f, 0.88f * ease), u);
     TileGrid(draw, r0, r1, u, ease);
@@ -157,9 +165,10 @@ class PilotCard final : public rex::ui::ImGuiDialog {
     for (size_t i = first; i < shown; ++i) {
       const Line& line = lines_[i];
       const double age = t - 0.5 - kStep * double(i);
-      const float pop = float(std::clamp(age / 0.2, 0.0, 1.0));
+      const float grow = float(std::clamp(age / 0.2, 0.0, 1.0));
+      const float pop = grow * fade;
       const float y = r0.y + pad + row * float(i - first);
-      const float lsize = std::min(row * 0.62f, u * 2.4f) * (1.0f + 0.25f * (1.0f - pop));
+      const float lsize = std::min(row * 0.62f, u * 2.4f) * (1.0f + 0.25f * (1.0f - grow));
       float x = r0.x + pad;
       ImU32 c = Theme(double(i) * 0.2, pop);
       if (line.kind == Line::kTier) {
@@ -174,8 +183,8 @@ class PilotCard final : public rex::ui::ImGuiDialog {
                             std::max(1.0f, tsize * 0.08f));
         x += line_font::GameWidth(tag, tsize) + lsize * 0.6f;
       }
-      if (pop < 1.0f) draw->AddRectFilled(ImVec2(r0.x, y - u * 0.3f), ImVec2(r1.x, y + lsize + u * 0.3f),
-                                          Rgba(1, 1, 1, 0.2f * (1.0f - pop)), u * 0.5f);
+      if (grow < 1.0f) draw->AddRectFilled(ImVec2(r0.x, y - u * 0.3f), ImVec2(r1.x, y + lsize + u * 0.3f),
+                                           Rgba(1, 1, 1, 0.2f * (1.0f - grow) * fade), u * 0.5f);
       line_font::GameText(draw, ImVec2(x, y), lsize, line.text, c, std::max(1.0f, lsize * 0.08f));
     }
   }

@@ -124,9 +124,11 @@ void FetchBoard(uint32_t board, bool force) {
   }).detach();
 }
 
-// The order the boards are stepped through, round and round: each Master board beside its base mode.
+// The order the boards are stepped through, round and round: each Master board beside its base mode, Ironman last.
 constexpr std::array<uint32_t, boards::kBoards> kBoardRing = {
-    boards::kMasterDeadlineBoard, 0, 1, boards::kMasterEvolvedBoard, 2, 3, 4, boards::kMasterPacifismBoard, 5};
+    boards::kMasterDeadlineBoard, 0, 1, boards::kMasterEvolvedBoard, 2, 3, 4, boards::kMasterPacifismBoard, 5,
+    boards::kIronmanBoard};
+static_assert(kBoardRing.back() == boards::kIronmanBoard, "every board in the ring once");
 
 uint32_t StepBoard(uint32_t board, int step) {
   const auto at = std::find(kBoardRing.begin(), kBoardRing.end(), board);
@@ -139,6 +141,7 @@ const char* BoardName(uint32_t board) {
   if (board == boards::kMasterDeadlineBoard) return "Master Deadline";
   if (board == boards::kMasterEvolvedBoard) return "Master Evolved";
   if (board == boards::kMasterPacifismBoard) return "Master Pacifism";
+  if (board == boards::kIronmanBoard) return "Ironman";
   return ModeName(board);
 }
 
@@ -1032,6 +1035,7 @@ class ReplaysMenu final : public rex::ui::ImGuiDialog {
     if (!status.player_name.empty()) text += "  " + status.player_name;
     if (status.out_of_step) {
       text += "  out of step from " + Clock2(float(status.out_of_step_tick) / 60.0f);
+      if (status.before_music_waits) text += " (recorded before 2.0.1)";
     } else if (status.stopped) {
       text += "  stopped: this round won't count";
     } else {

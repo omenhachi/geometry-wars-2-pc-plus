@@ -9,6 +9,7 @@
 #include "cheats.h"
 #include "custom_modes.h"
 #include "guest_memory.h"
+#include "ironman.h"
 #include "player_records.h"
 #include "rumble.h"
 #include "run_stats_hooks.h"
@@ -87,7 +88,9 @@ REX_HOOK_RAW(sub_8204F288) {
   const uint32_t counter = is_player ? gw2::cheats::BombCountAddress(index) : 0;
   const bool infinite = counter != 0 && (Enabled(Cheat::InfiniteBombs) || gw2::custom_modes::InfiniteBombs());
   const uint32_t before = counter != 0 ? gw2::LoadBE32(base, counter) : 0;
+  const bool opened = gw2::ironman::OpenBombs(base);
   __imp__sub_8204F288(ctx, base);
+  if (opened) gw2::ironman::CloseBombs(base);
   if (counter == 0 || !gw2::cheats::BombWasConsumed(before, gw2::LoadBE32(base, counter))) {
     return;
   }

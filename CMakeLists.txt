@@ -1,7 +1,7 @@
 # SDK boilerplate lives in generated/rexglue.cmake.
 
 cmake_minimum_required(VERSION 3.25)
-project(geometry_wars_retro_evolved_2 VERSION 2.0.0 LANGUAGES C CXX)
+project(geometry_wars_retro_evolved_2 VERSION 2.0.1 LANGUAGES C CXX)
 set(GW2_VERSION_SUFFIX "")
 
 set(CMAKE_CXX_STANDARD 23)
@@ -191,6 +191,7 @@ set(GW2_SOURCES
     src/replays_menu.cpp
     src/demo.cpp
     src/custom_modes.cpp
+    src/ironman.cpp
     src/benchmark.cpp
     src/video_export.cpp
     src/video_export_job.cpp
@@ -443,6 +444,7 @@ gw2_add_test(custom_mode_rules_tests src/custom_mode_rules.cpp)
 gw2_add_test(mode_builder_rules_tests src/custom_mode_rules.cpp)
 gw2_add_test(progression_rules_tests src/progression_rules.cpp src/custom_mode_rules.cpp)
 gw2_add_test(boards_tests)
+gw2_add_test(ironman_tests)
 target_link_libraries(keyboard_tests PRIVATE gw2_trg_test_support)
 target_compile_definitions(keyboard_tests PRIVATE GW2_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src")
 gw2_add_test(launcher_shortcut_tests)

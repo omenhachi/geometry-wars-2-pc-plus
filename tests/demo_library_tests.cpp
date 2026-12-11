@@ -55,6 +55,7 @@ void TestNames() {
   CHECK(FileName(4, 72826275, 1792733412) == "20261023-053012-pacifism-72826275.gw2demo");
   CHECK(FileName(0, 0, 0) == "19700101-000000-deadline-0.gw2demo");
   CHECK(ModeSlug(9) == "unknown");
+  CHECK(FileName(0, 9005, 0, true) == "19700101-000000-ironman-9005.gw2demo");
 }
 
 void TestFavourites() {

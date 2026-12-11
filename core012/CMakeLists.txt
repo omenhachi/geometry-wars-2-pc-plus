@@ -52,6 +52,7 @@ else()
       results_panel.cpp
       demo.cpp
       custom_modes.cpp
+      ironman.cpp
       benchmark.cpp
       mode_builder.cpp
       master_page.cpp
@@ -112,7 +113,7 @@ else()
   # The launcher's settings store (launcher_settings.cpp reads settings.toml through it), from the patched launcher.
   list(APPEND GW2CORE_HOST_SOURCES "${GW2_TRG_INCLUDE}/../src/settings.cpp" "${GW2_TRG_INCLUDE}/../src/platform.cpp")
 endif()
-set(GW2CORE_DEFINITIONS $<$<BOOL:${GW2_REPLAY_CORE}>:GW2_REPLAY_CORE> GW2_PORT_VERSION="2.0.0" GW2_BUILD_CONFIG="$<CONFIG>" _CRT_SECURE_NO_WARNINGS)
+set(GW2CORE_DEFINITIONS $<$<BOOL:${GW2_REPLAY_CORE}>:GW2_REPLAY_CORE> GW2_PORT_VERSION="2.0.1" GW2_BUILD_CONFIG="$<CONFIG>" _CRT_SECURE_NO_WARNINGS)
 
 # OBJECT and never STATIC, an archive drops the REX_EXPORT symbols.
 add_library(gw2core_common OBJECT ${GW2CORE_HOST_SOURCES})

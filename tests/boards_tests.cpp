@@ -46,6 +46,13 @@ int main() {
   CHECK(!KeepsProgress(Counting::kOwnBoard));
   CHECK(!KeepsProgress(Counting::kNone));
   CHECK(kMasterDeadlineBoard >= kGameBoards && kMasterEvolvedBoard >= kGameBoards && kMasterEvolvedBoard < kBoards);
+  // Ironman: its runs begin in Deadline and end in Sequence, whose score write is the one that goes to board 9.
+  CHECK(kIronmanBoard == 9 && kIronmanBoard < kBoards);
+  CHECK(BaseMode(kIronmanBoard) == 0);
+  CHECK(ScoreBoard(Counting::kOwnBoard, 2, 2, kIronmanBoard) == kIronmanBoard);
+  for (uint32_t view = 0; view < kBoards; ++view) {
+    if (view != 2) CHECK(!ScoreBoard(Counting::kOwnBoard, view, 2, kIronmanBoard));
+  }
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

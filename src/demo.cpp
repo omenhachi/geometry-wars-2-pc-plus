@@ -10,7 +10,11 @@
 //    differ from run to run;
 //  - each tick's pad slots: the game polls every pad into its slots (sub_82038300) once a frame and the tick reads
 //    them, so on playback every poll is given the coming tick's slots, whatever the frame rate;
-//  - the aim of every shot (Player::Fire), which mouse aim writes directly.
+//  - the aim of every shot (Player::Fire), which mouse aim writes directly;
+//  - Sequence's waits for its music: between levels, and after the last, its state machine (sub_8203A4F0) holds until
+//    the audio engine's music position (sub_82078520) passes half a second, and audio runs in real time, so the waits
+//    last a different number of ticks on every play. How many times each wait was told to hold is kept, and playback
+//    gives the same answers.
 // The score after every second is kept too, so playback can tell when it has gone out of step.
 //
 // While a replay plays it must never count: its score is not recorded or sent, and it unlocks and saves nothing
@@ -22,6 +26,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <format>
 #include <fstream>
@@ -29,6 +34,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include <rex/cvar.h>
@@ -42,6 +48,7 @@
 #include "video_export.h"
 #include "cheats.h"
 #include "custom_modes.h"
+#include "ironman.h"
 #include "demo_file.h"
 #include "demo_library.h"
 #include "master_page.h"
@@ -90,6 +97,13 @@ constexpr uint16_t kBackButton = 0x0020;
 constexpr uint32_t kStartState = 0x821993F0;
 constexpr uint32_t kHudScreen = 0x8207CA48;
 constexpr uint32_t kModeSetups[] = {0x82034EA0, 0x82034F38, 0x82034FA8, 0x82035030, 0x820350B0, 0x82035130};
+// Sequence's two music checks (sub_8203A4F0, before a level and after the last), by their return addresses, and the
+// position each needs to pass (a float the game compares with, strictly greater).
+constexpr uint32_t kMusicCheckReturns[] = {0x8203A67C, 0x8203A8CC};
+constexpr uint32_t kMusicThreshold = 0x82000724;
+constexpr uint32_t kSequenceMode = 2;
+// The pads' gamepad state (buttons, triggers, sticks), after the connected flag and the packet number.
+constexpr uint32_t kPadGamepadOffset = 8;
 
 enum class Phase { kIdle, kRecording, kWatching };
 
@@ -105,6 +119,8 @@ struct State {
   uint16_t viewer_buttons = 0;  // the viewer's own pads, the poll before
   bool out_of_step = false;
   uint32_t out_of_step_tick = 0;
+  size_t music_wait = 0;      // the wait under way (an index into demo.music_waits)
+  uint32_t music_checks = 0;  // the times it has been told to hold so far
 };
 
 std::mutex g_mutex;
@@ -146,7 +162,8 @@ void SaveInBackground(file::Demo demo, std::filesystem::path folder) {
   std::thread([demo = std::move(demo), folder = std::move(folder)] {
     std::error_code error;
     std::filesystem::create_directories(folder, error);
-    const std::string name = library::FileName(demo.mode, demo.final_score, demo.recorded_at);
+    const std::string name =
+        library::FileName(demo.mode, demo.final_score, demo.recorded_at, (demo.flags & file::kFlagIronman) != 0);
     const std::filesystem::path path = folder / name;
     const std::filesystem::path temp = folder / (name + ".tmp");
     const std::vector<uint8_t> bytes = file::Write(demo);
@@ -169,6 +186,13 @@ void SaveInBackground(file::Demo demo, std::filesystem::path folder) {
   }).detach();
 }
 
+// Recorded by a PC Plus before 2.0.1, which kept no music waits ("1.2.0", "2.0.0"; anything unreadable counts as old).
+bool RecordedBeforeMusicWaits(const std::string& version) {
+  unsigned major = 0, minor = 0, patch = 0;
+  if (std::sscanf(version.c_str(), "%u.%u.%u", &major, &minor, &patch) != 3) return true;
+  return std::make_tuple(major, minor, patch) < std::make_tuple(2u, 0u, 1u);
+}
+
 }  // namespace
 
 void SetFolder(std::filesystem::path folder) {
@@ -187,7 +211,10 @@ bool Watching() {
 
 boards::Counting HowRunCounts() {
   if (Watching()) return boards::Counting::kNone;
-  if (custom_modes::IsActive()) return custom_modes::OwnBoard() ? boards::Counting::kOwnBoard : boards::Counting::kNone;
+  if (custom_modes::IsActive()) {
+    if (!ironman::RunCounts()) return boards::Counting::kNone;  // an Ironman run quit
+    return custom_modes::OwnBoard() ? boards::Counting::kOwnBoard : boards::Counting::kNone;
+  }
   return boards::Counting::kOfficial;
 }
 
@@ -247,7 +274,7 @@ void StartRequested(PPCContext& ctx, uint8_t* base) {
       custom->author = g_state.demo.custom_author;
       custom->rules = *custom_mode::Read(g_state.demo.custom_rules);  // checked by Watch
     }
-    custom_modes::ForReplay(std::move(custom));
+    custom_modes::ForReplay(std::move(custom), (g_state.demo.flags & file::kFlagIronman) != 0);
     std::memcpy(&pad, g_state.demo.input_state.data() + kPlayingPadOffset, 4);
     pad = std::byteswap(pad);  // kept as the game keeps it, big-endian
     if (pad > 3) pad = 0;
@@ -279,6 +306,8 @@ void BeforeRoundStart(PPCContext& ctx, uint8_t* base) {
   sub_82131318(call, base);
   const uint32_t rand_seed = call.r3.u32 + kRandSeedOffset;
   const bool single_player = LoadBE32(base, players::kPlayerCountAddress) == 1;
+  // An Ironman run's next mode is the same run: its recording, or its playback, goes on through it.
+  if (ironman::Switching()) return;
   std::lock_guard lock(g_mutex);
   if (g_state.phase == Phase::kWatching && !g_state.round_over) {
     // The replay's own round: its random states and input state come back.
@@ -300,6 +329,7 @@ void BeforeRoundStart(PPCContext& ctx, uint8_t* base) {
   if (const auto custom = custom_modes::Active()) {
     // A custom mode's run keeps its rules, so it plays back without the mode file.
     demo.flags |= file::kFlagCustom;
+    if (custom->ironman) demo.flags |= file::kFlagIronman;
     demo.custom_name = custom->mode.name;
     demo.custom_author = custom->mode.author;
     const std::vector<uint8_t> rules = custom_mode::Write(custom->mode.rules);
@@ -325,8 +355,8 @@ void BeforeSimTick(uint8_t* base) {
     const uint32_t step = LoadBE32(base, kStepAddress);
     if (s.demo.steps.size() == s.tick) s.demo.steps.push_back(step);
     else if (s.tick < s.demo.steps.size()) s.demo.steps[s.tick] = step;
-    if (s.demo.steps.size() > file::kMaxTicks) {
-      s = State{};  // an hour: stop recording rather than grow without end
+    if (s.demo.steps.size() > file::MaxTicks(s.demo.flags)) {
+      s = State{};  // an hour (four for Ironman): stop recording rather than grow without end
       return;
     }
     file::RecordPads(s.demo, s.tick, ReadPads(base));
@@ -388,7 +418,44 @@ void AfterPadPoll(uint8_t* base) {
     REXLOG_INFO("Replays: stopped by the viewer after {} of {} ticks", s.tick, s.demo.ticks());
     return;
   }
-  if (s.demo.ticks() > 0) WritePads(base, s.demo.PadsAt(std::min(s.tick, s.demo.ticks() - 1)));
+  if (s.demo.ticks() == 0) return;
+  if (s.tick < s.demo.ticks()) {
+    WritePads(base, s.demo.PadsAt(s.tick));
+    return;
+  }
+  // The recording has run out and the round goes on (it went out of step): the ship is left still, so the round ends
+  // as rounds do, with its Game Over, and Watch replays comes back.
+  file::Pads still = s.demo.PadsAt(s.demo.ticks() - 1);
+  for (uint32_t i = 0; i < file::kMaxPads; ++i) {
+    std::memset(still.data() + i * file::kPadSize + kPadGamepadOffset, 0, file::kPadSize - kPadGamepadOffset);
+  }
+  WritePads(base, still);
+}
+
+float OnMusicCheck(uint8_t* base, float position) {
+  float threshold;
+  const uint32_t bits = LoadBE32(base, kMusicThreshold);
+  std::memcpy(&threshold, &bits, 4);
+  std::lock_guard lock(g_mutex);
+  State& s = g_state;
+  if (s.phase == Phase::kRecording) {
+    if (position > threshold) {
+      if (s.demo.music_waits.size() < file::kMaxMusicWaits) s.demo.music_waits.push_back(s.music_checks);
+      s.music_checks = 0;
+    } else {
+      ++s.music_checks;
+    }
+    return position;
+  }
+  // A replay without them (recorded before 2.0.1), or past its last one, hears the music as it plays.
+  if (s.phase != Phase::kWatching || s.round_over || s.music_wait >= s.demo.music_waits.size()) return position;
+  if (s.music_checks < s.demo.music_waits[s.music_wait]) {
+    ++s.music_checks;
+    return 0.0f;
+  }
+  ++s.music_wait;
+  s.music_checks = 0;
+  return threshold + 1.0f;
 }
 
 void OnFire(uint8_t* base, uint32_t player, uint32_t direction) {
@@ -446,7 +513,8 @@ ReplayStatus Status() {
   std::lock_guard lock(g_mutex);
   const State& s = g_state;
   if (s.phase != Phase::kWatching) return {};
-  return {true, s.demo.mode, s.demo.player_name, s.tick, s.demo.ticks(), s.out_of_step, s.out_of_step_tick, s.stopped};
+  return {true, s.demo.mode, s.demo.player_name, s.tick, s.demo.ticks(), s.out_of_step, s.out_of_step_tick, s.stopped,
+          s.demo.mode == kSequenceMode && s.demo.music_waits.empty() && RecordedBeforeMusicWaits(s.demo.port_version)};
 }
 
 void RegisterKeys() {
@@ -478,6 +546,16 @@ REX_HOOK_RAW(sub_82038300) {
   gw2::video_export::EachFrame(base);
   gw2::master_page::EachFrame(ctx, base);
   gw2::replays_board::EachFrame(ctx, base);
+}
+
+// The audio engine's music position, in seconds (f1). Only Sequence's two waits for it are answered from the replay.
+REX_EXTERN(__imp__sub_82078520);
+REX_HOOK_RAW(sub_82078520) {
+  const uint32_t from = uint32_t(ctx.lr);
+  __imp__sub_82078520(ctx, base);
+  if (from == gw2::demo::kMusicCheckReturns[0] || from == gw2::demo::kMusicCheckReturns[1]) {
+    ctx.f1.f64 = gw2::demo::OnMusicCheck(base, float(ctx.f1.f64));
+  }
 }
 
 // XUserWriteAchievements (count, achievements, overlapped): a replay or a custom mode unlocks nothing. With no achievements the request

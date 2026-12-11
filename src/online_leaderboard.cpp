@@ -258,7 +258,7 @@ std::atomic<bool> g_asked_for_wanted{false};
 // times.
 void ShareReplay(uint32_t board, int64_t score, bool just_played) {
   const uint32_t mode = boards::BaseMode(board);
-  const custom_modes::Master* master = board >= boards::kGameBoards ? custom_modes::MasterFor(mode) : nullptr;
+  const custom_modes::Master* master = board >= boards::kGameBoards ? custom_modes::MasterOnBoard(board) : nullptr;
   if (board >= boards::kGameBoards && !master) return;
   const std::string custom_name = master ? master->mode.name : std::string();
   const std::filesystem::path folder = demo::Folder();

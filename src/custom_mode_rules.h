@@ -48,6 +48,21 @@ inline constexpr float kMaxTimeLimit = 3600.0f;
 inline constexpr float kMinSpeed = 0.5f;
 inline constexpr float kMaxSpeed = 1.5f;
 inline constexpr size_t kMaxBonusBombs = 8;
+
+// Whether the game's HUD shows the bombs: King, Pacifism and Waves never do (their rounds start with none), and the
+// others hide their ships-and-bombs row on the last ship (`lives` 0 spare) unless the ship always comes back (Deadline's
+// `respawns`). A one-ship Master mode is always there. PC Plus's own modes (custom, Master, Ironman) draw their own bomb
+// rings where it doesn't; the game's own modes stay as they were.
+// Whether the game lets a player bomb in this mode at all: King, Pacifism and Waves never do (their settings give no
+// bombs), whatever a custom mode hands out. Ironman opens them (ironman.h OpenBombs).
+constexpr bool BombsUsable(uint32_t mode) {
+  return mode != 3 && mode != 4 && mode != 5;
+}
+
+constexpr bool HudShowsBombs(uint32_t mode, uint32_t lives, bool respawns) {
+  if (mode == 3 || mode == 4 || mode == 5) return false;
+  return lives > 0 || respawns;
+}
 inline constexpr uint64_t kMaxBonusScore = 1'000'000'000'000;
 inline constexpr uint32_t kSequenceBase = 2;
 inline constexpr int32_t kSequenceLevels = 20;

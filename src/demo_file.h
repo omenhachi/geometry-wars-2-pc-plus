@@ -18,6 +18,7 @@
 //   u32 pad changes, then each: u32 tick, 80 bytes pads (the pads hold from that tick until the next change)
 //   u32 shots, then each: u32 tick, u32 x, u32 y (float bits)
 //   u32 checkpoints, then each: u64 score (one per kCheckpointTicks)
+//   format 4 only: u32 music waits, then each: u32 checks (see Demo::music_waits)
 
 #include <array>
 #include <cstdint>
@@ -28,7 +29,12 @@
 
 namespace gw2::demo_file {
 
-inline constexpr uint32_t kFormatVersion = 3;  // 1 had no custom modes, 2 fixed-size custom rules; both still read
+// 1 had no custom modes, 2 fixed-size custom rules, 3 no music waits, 4 no Ironman; all still read. A demo is written
+// as format 3 unless it has music waits (Sequence, 4) or is an Ironman run (5, its waits always written, perhaps none),
+// so builds before 2.0.1 still read every other replay.
+inline constexpr uint32_t kFormatVersion = 5;
+inline constexpr uint32_t kMusicWaitsFormat = 4;
+inline constexpr uint32_t kIronmanFormat = 5;
 // Bumped whenever a change to the port could make an older demo play differently. Demos with other rules are refused.
 inline constexpr uint32_t kReplayRules = 1;
 
@@ -39,13 +45,19 @@ inline constexpr uint32_t kPadSize = 20;
 inline constexpr uint32_t kPadsSize = kMaxPads * kPadSize;
 inline constexpr uint32_t kCheckpointTicks = 60;
 
-// Limits: an hour of play at 60 ticks a second, and far more shots than a ship can fire.
+// Limits: an hour of play at 60 ticks a second (four for an Ironman run, six modes), and far more shots than a ship
+// can fire.
 inline constexpr uint32_t kMaxTicks = 60 * 60 * 60;
+inline constexpr uint32_t kMaxIronmanTicks = 4 * kMaxTicks;
 inline constexpr uint32_t kMaxShotsPerTick = 8;
 inline constexpr size_t kMaxString = 64;
 inline constexpr size_t kMaxFileSize = 64u << 20;
 inline constexpr size_t kCustomRulesSize = 24;     // format 2
 inline constexpr size_t kMaxCustomRulesSize = 255;  // its length is a u8
+inline constexpr uint32_t kMaxMusicWaits = 64;      // Sequence waits 20 times at most: before 19 levels, after the last
+// The waits before levels check the music once a tick; the one after the last level, with the run over, once a drawn
+// frame, so more often at high frame rates. All the checks together fit in this many a tick of the run.
+inline constexpr uint32_t kMaxMusicChecksPerTick = 8;
 
 using Pads = std::array<uint8_t, kPadsSize>;
 
@@ -81,6 +93,9 @@ struct Demo {
   std::vector<PadChange> pad_changes;   // ascending ticks, the first at tick 0
   std::vector<Shot> shots;              // ascending ticks
   std::vector<uint64_t> checkpoints;    // the score after every kCheckpointTicks ticks
+  // Sequence waits for its music between levels (the audio engine's position, real time), so each wait is kept: how
+  // many times the game checked the music and was told to wait before it went on, one entry per wait, in order.
+  std::vector<uint32_t> music_waits;
 
   uint32_t ticks() const { return uint32_t(steps.size()); }
   // The pads during `tick` (the latest change at or before it).
@@ -89,6 +104,12 @@ struct Demo {
 
 inline constexpr uint32_t kFlagCheats = 1;
 inline constexpr uint32_t kFlagCustom = 2;
+inline constexpr uint32_t kFlagIronman = 4;  // with kFlagCustom (Ironman's own rules): format 5 on
+
+// The ticks a demo with these flags may run to.
+constexpr uint32_t MaxTicks(uint32_t flags) {
+  return (flags & kFlagIronman) ? kMaxIronmanTicks : kMaxTicks;
+}
 
 std::vector<uint8_t> Write(const Demo& demo);
 

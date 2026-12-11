@@ -22,6 +22,7 @@
 #include <atomic>
 #include <chrono>
 #include <bit>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +39,8 @@
 #include <rex/ui/keybinds.h>
 
 #include "boards.h"
+#include "ironman.h"
+#include "ironman_rules.h"
 #include "custom_modes_menu.h"
 #include "demo.h"
 #include "master_page.h"
@@ -73,6 +76,7 @@ constexpr uint32_t kStepAddress = 0x8219D280;
 constexpr uint32_t kSequenceLevel = 0x8219D3E8;
 constexpr uint32_t kSequenceStartLevel = 0x8219D438 + 32;
 constexpr uint32_t kSequenceLastLevel = 19;
+constexpr uint32_t kModeAddress = 0x8219D254;  // the game mode being played (king_records.h)
 constexpr uint32_t kStartState = 0x821993F0;  // 0 or 3 in the menus, 1 as a round begins, 2 in play, 4 at Game Over
 constexpr uint32_t kPlaying = 2;
 constexpr uint32_t kPlayingPad = 0x821993E0 + 12;
@@ -134,6 +138,7 @@ std::atomic<uint16_t> g_enemies_off{0};  // rules::Rules::enemies_off of the act
 std::atomic<uint32_t> g_enemies_logged{0};  // the ones whose first skip has been logged, since the mode began
 std::array<std::atomic<uint8_t>, rules::kEnemyCount> g_swap_to{};  // rules::Rules::swap_to of the active mode
 std::atomic<uint32_t> g_swaps_logged{0};
+std::atomic<int> g_hud_bombs{-1};  // HudBombs()
 std::atomic<bool> g_infinite_bombs{false};
 std::atomic<int32_t> g_practice_level{1};  // Sequence practice's level, this session
 std::atomic<int64_t> g_last_tick_ms{0};
@@ -148,6 +153,8 @@ void SetActive(std::optional<Current> active) {
   g_state.active = std::move(active);
   const bool on = g_state.active.has_value();
   g_active.store(on, std::memory_order_relaxed);
+  ironman::SetOn(on && g_state.active->ironman);
+  g_hud_bombs.store(-1, std::memory_order_relaxed);
   g_no_gates.store(on && !g_state.active->mode.rules.gates, std::memory_order_relaxed);
   g_enemies_off.store(on ? g_state.active->mode.rules.enemies_off : 0, std::memory_order_relaxed);
   g_enemies_logged.store(0, std::memory_order_relaxed);
@@ -432,16 +439,30 @@ const std::vector<Master>& Masters() {
     rules::Mode pacifism{"Master Pacifism", "PC Plus",
                          "Pacifism where every grunt is a weaver: quicker, and they dodge. You still can't shoot.",
                          pacifism_rules};
+    // Ironman: the game's own modes, one after another (ironman.h); its rules are the modes' own.
+    rules::Mode ironman{"Ironman", "PC Plus",
+                        "Deadline, King, Evolved, Pacifism, Waves and Sequence as one game. Your score, multiplier and "
+                        "bombs carry on into each mode.",
+                        rules::Rules{}};
+    ironman.rules.base = ironman::kLegs[0];
     return std::vector<Master>{{boards::kMasterDeadlineBoard, deadline},
                                {boards::kMasterEvolvedBoard, evolved},
-                               {boards::kMasterPacifismBoard, pacifism}};
+                               {boards::kMasterPacifismBoard, pacifism},
+                               {boards::kIronmanBoard, ironman}};
   }();
   return masters;
 }
 
 const Master* MasterFor(uint32_t base) {
   for (const Master& master : Masters()) {
-    if (master.mode.rules.base == base) return &master;
+    if (master.board != boards::kIronmanBoard && master.mode.rules.base == base) return &master;
+  }
+  return nullptr;
+}
+
+const Master* MasterOnBoard(uint32_t board) {
+  for (const Master& master : Masters()) {
+    if (master.board == board) return &master;
   }
   return nullptr;
 }
@@ -455,6 +476,11 @@ void PlayMaster(const Master& master) {
 std::optional<Board> OwnBoard() {
   std::lock_guard lock(g_mutex);
   if (!g_state.active || !g_state.active->board || g_state.active->replay) return std::nullopt;
+  if (g_state.active->ironman) {
+    // A quit run is nothing's: the menus after it read the modes' own boards again.
+    if (!ironman::RunCounts()) return std::nullopt;
+    return Board{ironman::kLegs[ironman::kLastLeg], *g_state.active->board, true};
+  }
   return Board{g_state.active->mode.rules.base, *g_state.active->board};
 }
 
@@ -488,11 +514,15 @@ void AfterKillAward(uint8_t* base, uint32_t index, uint32_t lives, uint32_t bomb
   }
 }
 
+int HudBombs() {
+  return g_hud_bombs.load(std::memory_order_relaxed);
+}
+
 bool Ticking() {
   return NowMs() - g_last_tick_ms.load(std::memory_order_relaxed) < 250;
 }
 
-void ForReplay(std::optional<rules::Mode> mode) {
+void ForReplay(std::optional<rules::Mode> mode, bool ironman) {
   g_back_to_list.store(false, std::memory_order_relaxed);
   std::lock_guard lock(g_mutex);
   g_state.requested.reset();
@@ -505,6 +535,7 @@ void ForReplay(std::optional<rules::Mode> mode) {
   current.id = rules::Id(mode->rules);
   current.mode = std::move(*mode);
   current.replay = true;
+  current.ironman = ironman;
   SetActive(std::move(current));
 }
 
@@ -527,6 +558,7 @@ void StartRequested(PPCContext& ctx, uint8_t* base) {
     current.id = rules::Id(g_state.requested->rules);
     current.mode = std::move(*g_state.requested);
     current.board = g_state.requested_board;
+    current.ironman = current.board == boards::kIronmanBoard;
     g_state.requested.reset();
     g_state.requested_board.reset();
     mode = current.mode.rules.base;
@@ -563,7 +595,10 @@ void EachFrame(uint8_t* base) {
       const std::string wanted = REXCVAR_GET(gw2_play_mode);
       bool found = false;
       for (const Master& master : Masters()) {
-        if (wanted != (master.mode.rules.base == 0 ? "master-deadline" : "master-evolved")) continue;
+        // Its name in lower case, words joined by '-': master-deadline, ironman.
+        std::string id = master.mode.name;
+        for (char& c : id) c = c == ' ' ? '-' : char(std::tolower(static_cast<unsigned char>(c)));
+        if (wanted != id) continue;
         PlayMaster(master);
         found = true;
       }
@@ -636,6 +671,15 @@ void AfterSimTick(uint8_t* base) {
   if (g_state.step) StoreBE32(base, kStepAddress, *g_state.step);
   g_state.step.reset();
   if (LoadBE32(base, kStartState) == kPlaying) g_last_tick_ms.store(NowMs(), std::memory_order_relaxed);
+  {
+    const uint32_t record = players::kFirstRecordAddress;
+    const uint32_t mode = LoadBE32(base, kModeAddress);
+    // King, Pacifism and Waves only let a player bomb in Ironman (ironman.h OpenBombs): no rings for bombs that can't go.
+    const bool usable = ironman::On() || rules::BombsUsable(mode);
+    const bool shown = !usable || rules::HudShowsBombs(mode, LoadBE32(base, record + players::kLivesOffset),
+                                                       LoadBE32(base, kSettings + kRespawnAlwaysOffset) != 0);
+    g_hud_bombs.store(shown ? -1 : int(LoadBE32(base, record + players::kBombsOffset)), std::memory_order_relaxed);
+  }
   if (active.run_over || LoadBE32(base, kStartState) != kPlaying) return;
   if (std::isfinite(step) && step > 0.0f) active.elapsed += step;
   if (active.mode.rules.score == rules::Score::kTime) {

@@ -108,7 +108,8 @@ void RecordPads(Demo& demo, uint32_t tick, const Pads& pads) {
 std::vector<uint8_t> Write(const Demo& demo) {
   Writer w;
   w.Bytes(kMagic, sizeof(kMagic));
-  w.U32(kFormatVersion);
+  const bool ironman = (demo.flags & kFlagIronman) != 0;
+  w.U32(ironman ? kIronmanFormat : demo.music_waits.empty() ? 3 : kMusicWaitsFormat);
   w.U32(demo.replay_rules);
   w.String(demo.port_version);
   w.String(demo.game_sha256);
@@ -143,6 +144,11 @@ std::vector<uint8_t> Write(const Demo& demo) {
   }
   w.U32(uint32_t(demo.checkpoints.size()));
   for (const uint64_t score : demo.checkpoints) w.U64(score);
+  if (ironman || !demo.music_waits.empty()) {
+    const size_t n = std::min<size_t>(demo.music_waits.size(), kMaxMusicWaits);
+    w.U32(uint32_t(n));
+    for (size_t i = 0; i < n; ++i) w.U32(demo.music_waits[i]);
+  }
   return w.Take();
 }
 
@@ -166,7 +172,11 @@ ReadResult Read(std::span<const uint8_t> bytes) {
   demo.final_score = r.U64();
   demo.recorded_at = int64_t(r.U64());
   demo.flags = r.U32();
-  if (r.ok() && (demo.flags & ~(kFlagCheats | kFlagCustom) || (version == 1 && (demo.flags & kFlagCustom)))) r.Fail();
+  if (r.ok() && (demo.flags & ~(kFlagCheats | kFlagCustom | kFlagIronman) || (version == 1 && (demo.flags & kFlagCustom)))) {
+    r.Fail();
+  }
+  // An Ironman run is format 5 on, with its rules.
+  if (r.ok() && (demo.flags & kFlagIronman) && (version < kIronmanFormat || !(demo.flags & kFlagCustom))) r.Fail();
   if (demo.flags & kFlagCustom) {
     demo.custom_name = r.String();
     demo.custom_author = r.String();
@@ -180,7 +190,7 @@ ReadResult Read(std::span<const uint8_t> bytes) {
   demo.particle_seed = r.U32();
   r.Bytes(demo.input_state.data(), kInputStateSize);
 
-  const uint32_t ticks = r.Count(kMaxTicks, 4);
+  const uint32_t ticks = r.Count(MaxTicks(demo.flags), 4);
   demo.steps.resize(ticks);
   for (uint32_t& step : demo.steps) step = r.U32();
 
@@ -210,6 +220,20 @@ ReadResult Read(std::span<const uint8_t> bytes) {
   const uint32_t checkpoints = r.Count(ticks / kCheckpointTicks + 1, 8);
   demo.checkpoints.resize(checkpoints);
   for (uint64_t& score : demo.checkpoints) score = r.U64();
+
+  if (version >= kMusicWaitsFormat) {
+    // Written only when there are some (an Ironman run's always), and all of them fit in the run
+    // (kMaxMusicChecksPerTick).
+    const uint32_t waits = r.Count(kMaxMusicWaits, 4);
+    if (r.ok() && waits == 0 && !(demo.flags & kFlagIronman)) r.Fail();
+    demo.music_waits.resize(waits);
+    uint64_t total = 0;
+    for (uint32_t& checks : demo.music_waits) {
+      checks = r.U32();
+      total += checks;
+    }
+    if (total > uint64_t(ticks) * kMaxMusicChecksPerTick) r.Fail();
+  }
 
   if (r.ok() && demo.mode > 5) r.Fail();
   if (!r.AtEnd()) return {std::nullopt, ReadError::kDamaged};

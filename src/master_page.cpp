@@ -5,8 +5,9 @@
 // sub_8208D548, which opens a newly unlocked mode's rules first (sub_82093748) and starts it (sub_8208D410). The tile
 // drawer reads the tile's scores with XUserReadStats. Every mode is unlocked and counts as played (custom_modes.cpp).
 //
-// Page two rebuilds the screen with only the Deadline, Evolved and Pacifism rows. While it shows, their names are the Master
-// modes', their views are read from the Master boards
+// Page two rebuilds the screen with only the Deadline, Evolved, Pacifism and Waves rows; the game fills its tiles column
+// by column, three to a column, so Waves (Ironman's tile) lands at the top of the second column. While it shows, their
+// names are the Master modes', their views are read from the Master boards
 // (live_fix.cpp), and starting one starts the Master mode (custom_modes.h) instead of the game's.
 
 #include "master_page.h"
@@ -30,6 +31,7 @@
 #include <rex/system/xmemory.h>
 #include <rex/ui/imgui_dialog.h>
 
+#include "boards.h"
 #include "custom_modes.h"
 #include "guest_memory.h"
 #include "launcher_settings.h"
@@ -58,9 +60,11 @@ constexpr uint32_t kTileAction = 0x8208D548;          // every Single Player til
 constexpr uint32_t kDeadlineText = 30;
 constexpr uint32_t kEvolvedText = 28;
 constexpr uint32_t kPacifismText = 32;
+constexpr uint32_t kWavesText = 31;  // page two: Ironman
 constexpr uint32_t kDeadlineLeaderboardText = 61;  // "Deadline Leaderboard", the leaderboard screen's title
 constexpr uint32_t kEvolvedLeaderboardText = 59;
 constexpr uint32_t kPacifismLeaderboardText = 63;
+constexpr uint32_t kWavesLeaderboardText = 62;
 constexpr uint32_t kStartState = 0x821993F0;  // 0 or 3 in the menus
 constexpr uint16_t kRightShoulder = 0x0200;
 // The Single Player screen's score reads (sub_8208BA90's state at 0x821EBE78): the byte at +36 asks for them again,
@@ -101,6 +105,7 @@ const custom_modes::Master* MasterForText(uint32_t id) {
   if (id == kDeadlineText) return custom_modes::MasterFor(0);
   if (id == kEvolvedText) return custom_modes::MasterFor(1);
   if (id == kPacifismText) return custom_modes::MasterFor(4);
+  if (id == kWavesText) return custom_modes::MasterOnBoard(boards::kIronmanBoard);
   return nullptr;
 }
 
@@ -119,7 +124,7 @@ struct TilePlace {
   int column, row;
 };
 constexpr TilePlace kPageOne[] = {{0, 0, 0}, {4, 1, 0}, {5, 0, 1}, {3, 1, 1}, {1, 0, 2}, {2, 1, 2}};
-constexpr TilePlace kPageTwo[] = {{6, 0, 0}, {7, 0, 1}, {8, 0, 2}};
+constexpr TilePlace kPageTwo[] = {{6, 0, 0}, {7, 0, 1}, {8, 0, 2}, {boards::kIronmanBoard, 1, 0}};
 
 // The pilot's tier on each tile (progression.h), in its top-left corner above the mode's icon.
 void DrawTiers(ImDrawList* draw, ImVec2 o, float cw, float ch, float u, bool two) {
@@ -141,6 +146,33 @@ void DrawTiers(ImDrawList* draw, ImVec2 o, float cw, float ch, float u, bool two
     line_font::GameText(draw, ImVec2(x + r * 1.9f, y - size * 0.5f), size, name, progression_ui::TierColour(tier),
                         std::max(1.0f, size * 0.08f));
   }
+}
+
+// Ironman's tile is the game's Waves tile: its icon and name are covered by Ironman's own, six linked rings (one a mode,
+// in the interface colour, Rainbow's spread round them) over its name.
+void DrawIronmanTile(ImDrawList* draw, ImVec2 o, float cw, float ch, float u) {
+  using namespace gw2::neon;
+  const float cx = o.x + cw * 0.568f, cy = o.y + ch * 0.262f;
+  draw->AddRectFilled(ImVec2(o.x + cw * 0.528f, o.y + ch * 0.215f), ImVec2(o.x + cw * 0.608f, o.y + ch * 0.33f),
+                      Rgba(0.0f, 0.0f, 0.02f, 1.0f), u * 0.6f);
+  const float ring = u * 3.1f, dot = u * 0.95f;
+  const float spin = float(Seconds()) * 0.6f;
+  ImVec2 at[6];
+  for (int i = 0; i < 6; ++i) {
+    const float a = spin + float(i) * 1.0471976f;
+    at[i] = ImVec2(cx + std::cos(a) * ring, cy + std::sin(a) * ring);
+  }
+  for (int i = 0; i < 6; ++i) {
+    draw->AddLine(at[i], at[(i + 1) % 6], Theme(double(i) / 6.0, 0.55f), std::max(1.0f, u * 0.25f));
+  }
+  for (int i = 0; i < 6; ++i) {
+    draw->AddCircleFilled(at[i], dot * 1.8f, Theme(double(i) / 6.0, 0.15f), 16);
+    draw->AddCircle(at[i], dot, Theme(double(i) / 6.0), 16, std::max(1.2f, u * 0.22f));
+  }
+  const std::string name = "Ironman";
+  const float size = u * 2.3f;
+  line_font::GameText(draw, ImVec2(cx - line_font::GameWidth(name, size) * 0.5f, o.y + ch * 0.292f), size, name, Theme(),
+                      std::max(1.2f, size * 0.08f));
 }
 
 class Overlay final : public rex::ui::ImGuiDialog {
@@ -193,20 +225,21 @@ class Overlay final : public rex::ui::ImGuiDialog {
     }
     DrawTiers(draw, o, cw, ch, u, two);
     if (!two) return;
+    DrawIronmanTile(draw, o, cw, ch, u);
 
-    // Page two's right half, where the game has no tiles: what the Master modes are.
-    const ImVec2 p0(o.x + cw * 0.53f, o.y + ch * 0.18f), p1(o.x + cw * 0.935f, o.y + ch * 0.86f);
+    // Page two's right half under the Ironman tile, where the game has no tiles: what the Master modes are.
+    const ImVec2 p0(o.x + cw * 0.504f, o.y + ch * 0.384f), p1(o.x + cw * 0.948f, o.y + ch * 0.866f);
     draw->AddRectFilled(p0, p1, Rgba(0.02f, 0.03f, 0.08f, 0.75f), u * 1.2f);
     TileGrid(draw, p0, p1, u);
     draw->AddRect(p0, p1, Theme(0.0, 0.3f), u * 1.2f, 0, u * 0.9f);
     draw->AddRect(p0, p1, Theme(0.0, pulse), u * 1.2f, 0, u * 0.25f);
-    float y = p0.y + u * 3.0f;
+    float y = p0.y + u * 2.2f;
     const float x = p0.x + u * 3.0f;
-    const float title = u * 5.0f;
+    const float title = u * 3.6f;
     line_font::GameText(draw, ImVec2(x + u * 0.15f, y + u * 0.15f), title, "Master modes", Theme(0.0, 0.3f),
                     std::max(2.0f, title * 0.12f));
     line_font::GameText(draw, ImVec2(x, y), title, "Master modes", Theme(), std::max(1.5f, title * 0.07f));
-    y += title + u * 3.0f;
+    y += title + u * 2.0f;
     const ImU32 white = Rgba(1, 1, 1, 0.95f);
     const ImU32 dim = Rgba(0.8f, 0.85f, 0.95f, 0.85f);
     // Each Master mode's rules under its name (custom_modes.cpp Masters).
@@ -220,23 +253,32 @@ class Overlay final : public rex::ui::ImGuiDialog {
                                {"Three bombs to start, and no others.", false},
                                {"Master Pacifism", true},
                                {"Every grunt is a weaver: quicker, and", false},
-                               {"they dodge. You still can't shoot.", false}};
+                               {"they dodge. You still can't shoot.", false},
+                               {"Ironman", true},
+                               {"All six modes as one game. Score,", false},
+                               {"multiplier and bombs carry on.", false},
+                               {"Quit and the run doesn't count.", false}};
     constexpr const char* kNotes[] = {"Their own leaderboards.", "No achievements or unlocks."};
-    // Each line as big as fits the panel.
+    // Each line as big as fits the panel, across and down.
     const float room = p1.x - x - u * 3.0f;
     float widest = 0;
     for (const Line& l : kRules) widest = std::max(widest, line_font::GameWidth(l.text, 1.0f));
-    const float line = std::min(u * 2.4f, room / widest);
+    size_t headings = 0;
+    for (const Line& l : kRules) headings += l.heading ? 1 : 0;
+    // Down: every line and its gap (the gap 0.55 of a line), a gap above each heading but the first, then the notes.
+    const float rows = float(std::size(kRules)) * 1.55f + float(headings - 1) * 0.55f + 0.6f + float(std::size(kNotes)) * 1.3f;
+    const float line = std::min({u * 2.2f, room / widest, (p1.y - y - u * 1.5f) / rows});
+    const float gap = line * 0.55f;
     for (size_t i = 0; i < std::size(kRules); ++i) {
       const Line& l = kRules[i];
-      if (l.heading && i > 0) y += u * 1.6f;
+      if (l.heading && i > 0) y += gap;
       line_font::GameText(draw, ImVec2(x, y), line, l.text, l.heading ? Theme() : white, std::max(1.0f, line * 0.07f));
-      y += line + u * 1.6f;
+      y += line + gap;
     }
-    y += u * 1.5f;
+    y += line * 0.6f;
     for (const char* text : kNotes) {
       line_font::GameText(draw, ImVec2(x, y), line * 0.8f, text, dim, std::max(1.0f, line * 0.06f));
-      y += line * 0.8f + u * 1.4f;
+      y += line * 1.3f;
     }
   }
 };
@@ -245,7 +287,8 @@ class Overlay final : public rex::ui::ImGuiDialog {
 
 bool SkipRow(const PPCContext& row) {
   if (!g_page_two.load(std::memory_order_relaxed) || row.r4.u32 != kTileAction) return false;
-  return row.r3.u32 != kDeadlineText && row.r3.u32 != kEvolvedText && row.r3.u32 != kPacifismText;
+  return row.r3.u32 != kDeadlineText && row.r3.u32 != kEvolvedText && row.r3.u32 != kPacifismText &&
+         row.r3.u32 != kWavesText;
 }
 
 std::optional<uint32_t> Text(uint32_t id) {
@@ -253,6 +296,8 @@ std::optional<uint32_t> Text(uint32_t id) {
     static const uint32_t deadline_board = GuestText("Master Deadline Leaderboard");
     static const uint32_t evolved_board = GuestText("Master Evolved Leaderboard");
     static const uint32_t pacifism_board = GuestText("Master Pacifism Leaderboard");
+    static const uint32_t ironman_board = GuestText("Ironman Leaderboard");
+    if (id == kWavesLeaderboardText && ironman_board) return ironman_board;
     if (id == kDeadlineLeaderboardText && deadline_board) return deadline_board;
     if (id == kEvolvedLeaderboardText && evolved_board) return evolved_board;
     if (id == kPacifismLeaderboardText && pacifism_board) return pacifism_board;
@@ -261,6 +306,8 @@ std::optional<uint32_t> Text(uint32_t id) {
   static const uint32_t deadline = GuestText("Master Deadline");
   static const uint32_t evolved = GuestText("Master Evolved");
   static const uint32_t pacifism = GuestText("Master Pacifism");
+  static const uint32_t ironman = GuestText("Ironman");
+  if (id == kWavesText && ironman) return ironman;
   if (id == kDeadlineText && deadline) return deadline;
   if (id == kEvolvedText && evolved) return evolved;
   if (id == kPacifismText && pacifism) return pacifism;
@@ -269,6 +316,7 @@ std::optional<uint32_t> Text(uint32_t id) {
 
 uint32_t LeaderboardSource(uint32_t view) {
   if (!g_page_two.load(std::memory_order_relaxed)) return view;
+  if (view == 3) return boards::kIronmanBoard;  // the Waves tile is Ironman's
   const custom_modes::Master* master = custom_modes::MasterFor(view);
   return master ? master->board : view;
 }

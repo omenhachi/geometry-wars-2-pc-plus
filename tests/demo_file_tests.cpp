@@ -64,7 +64,7 @@ bool Same(const Demo& a, const Demo& b) {
          a.recorded_at == b.recorded_at && a.flags == b.flags && a.twister == b.twister && a.rand_seed == b.rand_seed &&
          a.particle_seed == b.particle_seed && a.input_state == b.input_state && a.steps == b.steps &&
          a.checkpoints == b.checkpoints && a.custom_name == b.custom_name && a.custom_author == b.custom_author &&
-         a.custom_rules == b.custom_rules;
+         a.custom_rules == b.custom_rules && a.music_waits == b.music_waits;
 }
 
 void PutU32(std::vector<uint8_t>& bytes, size_t at, uint32_t v) {
@@ -236,8 +236,95 @@ void TestCustom() {
   CHECK(Read(Write(empty_rules)).error == ReadError::kDamaged);
 }
 
+// Sequence's music waits: written as format 4 only when there are some, so older builds read every other replay.
+void TestMusicWaits() {
+  const Demo plain = Sample();
+  const auto plain_bytes = Write(plain);
+  CHECK(plain_bytes[8] == 3);
+  Demo waits = Sample();
+  waits.mode = 2;
+  waits.music_waits = {53, 0, 41};
+  const auto bytes = Write(waits);
+  CHECK(bytes[8] == 4);
+  CHECK(bytes.size() == plain_bytes.size() + 4 + 3 * 4);
+  const ReadResult read = Read(bytes);
+  CHECK(read.error == ReadError::kNone && read.demo && Same(*read.demo, waits));
+  // Format 4 always has at least one.
+  auto none = plain_bytes;
+  PutU32(none, 8, 4);
+  none.insert(none.end(), {0, 0, 0, 0});
+  CHECK(Read(none).error == ReadError::kDamaged);
+  // A format-3 file can't claim them, and every truncation of a format-4 file is refused.
+  auto claims = bytes;
+  PutU32(claims, 8, 3);
+  CHECK(Read(claims).error == ReadError::kDamaged);
+  bool all_truncations_refused = true;
+  for (size_t n = plain_bytes.size(); n < bytes.size(); ++n) {
+    if (Read(std::span(bytes.data(), n)).demo) all_truncations_refused = false;
+  }
+  CHECK(all_truncations_refused);
+  // Too many, or a wait longer than the run could hold.
+  Demo many = waits;
+  many.music_waits.assign(kMaxMusicWaits, 1);
+  CHECK(Read(Write(many)).error == ReadError::kNone);
+  auto too_many = Write(many);
+  PutU32(too_many, plain_bytes.size(), kMaxMusicWaits + 1);
+  CHECK(Read(too_many).error == ReadError::kDamaged);
+  // All the waits together fit in the run, at kMaxMusicChecksPerTick.
+  const uint32_t most = waits.ticks() * kMaxMusicChecksPerTick;
+  Demo whole_run = waits;
+  whole_run.music_waits = {most - 10, 10};
+  CHECK(Read(Write(whole_run)).error == ReadError::kNone);
+  Demo too_long = waits;
+  too_long.music_waits = {most - 10, 11};
+  CHECK(Read(Write(too_long)).error == ReadError::kDamaged);
+}
+
+// An Ironman run (kFlagIronman): format 5, its rules with it, its music waits always written (perhaps none), and up to
+// four hours long.
+void TestIronman() {
+  Demo demo = Sample();
+  demo.flags = kFlagCustom | kFlagIronman;
+  demo.custom_name = "Ironman";
+  demo.custom_author = "PC Plus";
+  demo.custom_rules = {1, 0, 0, 0};
+  const auto bytes = Write(demo);
+  CHECK(bytes[8] == kIronmanFormat);
+  const ReadResult read = Read(bytes);
+  CHECK(read.error == ReadError::kNone && read.demo && Same(*read.demo, demo) && read.demo->music_waits.empty());
+  Demo waits = demo;
+  waits.music_waits = {53, 41};
+  const ReadResult read_waits = Read(Write(waits));
+  CHECK(read_waits.demo && Same(*read_waits.demo, waits));
+  // The flag needs format 5 and a custom mode's rules.
+  auto as_four = bytes;
+  PutU32(as_four, 8, kMusicWaitsFormat);
+  CHECK(!Read(as_four).demo);
+  Demo no_rules = Sample();
+  no_rules.flags = kFlagIronman;
+  CHECK(!Read(Write(no_rules)).demo);
+  // Every truncation is refused.
+  bool all_truncations_refused = true;
+  for (size_t n = 0; n < bytes.size(); ++n) {
+    if (Read(std::span(bytes.data(), n)).demo) all_truncations_refused = false;
+  }
+  CHECK(all_truncations_refused);
+  // Past an hour: an Ironman run only.
+  Demo long_run = demo;
+  long_run.steps.assign(kMaxTicks + 600, long_run.steps.front());
+  long_run.checkpoints.assign(long_run.ticks() / kCheckpointTicks, 0);
+  const ReadResult read_long = Read(Write(long_run));
+  CHECK(read_long.demo && read_long.demo->ticks() == kMaxTicks + 600);
+  Demo long_plain = long_run;
+  long_plain.flags = kFlagCustom;
+  CHECK(!Read(Write(long_plain)).demo);
+  CHECK(MaxTicks(kFlagCustom | kFlagIronman) == kMaxIronmanTicks && MaxTicks(kFlagCustom) == kMaxTicks);
+}
+
 int main() {
   TestRoundTrip();
+  TestMusicWaits();
+  TestIronman();
   TestCustom();
   TestPadsAt();
   TestRefusals();

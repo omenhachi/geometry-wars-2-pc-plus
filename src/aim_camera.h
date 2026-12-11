@@ -190,4 +190,8 @@ bool AimHidesCursor();
 namespace gw2::aim {
 // Holds these pad buttons (XINPUT bits) on the first pad for a few frames, as Escape does.
 void PulseButtons(uint16_t buttons);
+// Tests only: holds both sticks at these axes from now on (test_pad.h).
+void HoldTestSticks(int16_t lx, int16_t ly, int16_t rx, int16_t ry);
+// Tests only: presses the right trigger (bomb) briefly.
+void PulseTestTrigger();
 }  // namespace gw2::aim

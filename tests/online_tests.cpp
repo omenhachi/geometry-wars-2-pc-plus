@@ -146,7 +146,7 @@ void TestNearbyFile() {
 
   // Damaged or edited lines are skipped, the rest still read; Windows line ends are fine.
   const auto mixed = ParseNearby(
-      "# comment\r\n0 0009000000000001 100 Ok\r\n9 0009000000000001 100 BadView\n0 nothex 100 X\n"
+      "# comment\r\n0 0009000000000001 100 Ok\r\n99 0009000000000001 100 BadView\n0 nothex 100 X\n"
       "0 0009000000000002 -5 Negative\n0 0009000000000003 7 Bad!Name\n0 0000000000000000 1 Zero\n"
       "0 0009000000000004 12x Junk\n0 0009000000000005 300\n1 0009000000000006 200 Two Words\n");
   CHECK(mixed.size() == 2 && mixed[0].rows.size() == 1 && mixed[0].rows[0].gamertag == "Ok");

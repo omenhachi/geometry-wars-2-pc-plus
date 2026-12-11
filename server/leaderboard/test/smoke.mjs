@@ -43,13 +43,18 @@ console.log("master modes");
   const six = await board(6);
   check(six.status === 200 && six.body.rows.some((row) => row.score === 1234), "board 6 lists it");
   check((await board(7)).status === 200, "board 7 (Master Evolved) can be read");
-  check((await score(token(), "Nine", 9, 1, {})).status === 400, "board 9 does not exist");
+  check((await score(token(), "Ten", 10, 1, {})).status === 400, "board 10 does not exist");
   // Master Pacifism (board 8) came with 1.3.0.
   const pacifist = token();
   check((await score(pacifist, "Pacifist", 8, 4321)).status === 426, "a Master Pacifism score before 1.3.0 is refused");
   check((await score(pacifist, "Pacifist", 8, 4321, { version: "1.3.0" })).status === 200, "a 1.3.0 one is accepted");
   check((await board(8)).body.rows.some((row) => row.score === 4321), "board 8 lists it");
   check((await score(token(), "Pacifist", 8, 1e12, { version: "1.3.0" })).status === 400, "board 8 refuses absurd scores");
+  // Ironman (board 9) came with 2.0.1.
+  const iron = token();
+  check((await score(iron, "Iron", 9, 5678, { version: "2.0.0" })).status === 426, "an Ironman score before 2.0.1 is refused");
+  check((await score(iron, "Iron", 9, 5678, { version: "2.0.1" })).status === 200, "a 2.0.1 one is accepted");
+  check((await board(9)).body.rows.some((row) => row.score === 5678), "board 9 lists it");
 }
 
 console.log("submission");
@@ -66,7 +71,7 @@ check((await score(token(), "Bad Name!!", mode, 1)).status === 400, "names outsi
 check((await score(token(), "x".repeat(16), mode, 1)).status === 400, "names over 15 characters are refused");
 check((await score(token(), " Lead", mode, 1)).status === 400, "names with outer spaces are refused");
 check((await score("abc", "Eve", mode, 1)).status === 400, "malformed tokens are refused");
-check((await score(token(), "Eve", 9, 1)).status === 400, "unknown modes are refused");
+check((await score(token(), "Eve", 10, 1)).status === 400, "unknown modes are refused");
 check((await score(token(), "Eve", mode, -1)).status === 400, "negative scores are refused");
 check((await score(token(), "Eve", mode, 1e12)).status === 400, "absurd scores are refused");
 check((await score(token(), "Eve", mode, 1, { input: "aimbot" })).status === 400, "unknown inputs are refused");
@@ -85,7 +90,7 @@ check(rows.length === 2 && rows[0].id === bobId && rows[1].id === aliceId, "high
 check(r.body.rows.every((row, i) => row.rank === i + 1), "ranks count from 1");
 check(!JSON.stringify(r.body).includes(alice), "boards never show tokens");
 check((await board(mode, "?from=2&count=1")).body.rows[0]?.rank === 2, "from and count page the board");
-check((await board(9)).status === 400, "boards outside 0-5 are refused");
+check((await board(10)).status === 400, "boards outside 0-9 are refused");
 
 console.log("deletion");
 const d = await fetch(`${BASE}/v1/players`, { method: "DELETE", body: JSON.stringify({ token: alice }) });
@@ -101,12 +106,12 @@ console.log("replays");
 {
   const GAME = "6D5D9980A1D17DC74B9CCF540CEC16C2E144E7CEE3A74938E78C237B8ACEEB88";
   // A .gw2demo's header (src/demo_file.h), then `size` bytes of body the server never reads.
-  const demo = ({ mode, score, flags = 0, custom = null, rules = 1, size = 1000, game = GAME }) => {
+  const demo = ({ mode, score, flags = 0, custom = null, rules = 1, size = 1000, game = GAME, format = 3 }) => {
     const parts = [Buffer.from("GW2DEMO\x1a", "latin1")];
     const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v); parts.push(b); };
     const u64 = (v) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); parts.push(b); };
     const text = (t) => parts.push(Buffer.from([t.length]), Buffer.from(t));
-    u32(3); u32(rules); text("0.12.0"); text(game); text("Someone"); u32(mode); u64(score); u64(1792891411);
+    u32(format); u32(rules); text("0.12.0"); text(game); text("Someone"); u32(mode); u64(score); u64(1792891411);
     u32(flags | (custom ? 2 : 0));
     if (custom) { text(custom); text("PC Plus"); }
     parts.push(Buffer.alloc(size, 7));
@@ -168,7 +173,19 @@ console.log("replays");
   check((await upload(frank, 8, mp({}), "1.2.2")).status === 426, "builds before 1.3.0 can't upload to it");
   check((await upload(frank, 8, mp({ mode: 2 }), "1.3.0")).status === 400, "a Sequence run is not Master Pacifism");
   check((await upload(frank, 8, mp({ custom: "Green Pacifism" }), "1.3.0")).status === 400, "nor a custom mode");
-  check((await upload(frank, 8, mp({}), "1.3.0")).status === 200, "Master Pacifism is");
+  check((await upload(frank, 8, mp({ format: 6 }), "1.3.0")).status === 400, "a replay format from the future is refused");
+
+  // Ironman: a run that begins in Deadline (mode 0), with Ironman's rules and its flag, from 2.0.1.
+  const gina = token();
+  players.push(gina);
+  s = await score(gina, "Gina", 9, top, { version: "2.0.1" });
+  check(s.status === 200 && s.body.replay === true, "an Ironman best asks for its replay");
+  const im = (extra) => demo({ mode: 0, score: top, custom: "Ironman", flags: 4, format: 5, ...extra });
+  check((await upload(gina, 9, im({}), "2.0.0")).status === 426, "builds before 2.0.1 can't upload to it");
+  check((await upload(gina, 9, im({ flags: 0 }), "2.0.1")).status === 400, "an Ironman-named run without the flag is not Ironman");
+  check((await upload(gina, 9, im({ custom: "Master Deadline" }), "2.0.1")).status === 400, "nor is Master Deadline");
+  check((await upload(gina, 9, im({}), "2.0.1")).status === 200, "Ironman is");
+  check((await upload(frank, 8, mp({ format: 4 }), "2.0.1")).status === 200, "Master Pacifism is, in format 4 too");
 
   // A replay's score sent as someone else's own is refused; the same score with no replay behind it is a tie.
   const eve = token();
@@ -254,8 +271,8 @@ console.log("replays");
 
     // The limits are the panel's to change.
     const limits = (await (await admin("/reviews")).json()).limits;
-    check(JSON.stringify(limits) === JSON.stringify([332e6, 4.6e9, 400e6, 212e6, 23.5e9, 92e6, 100e6, 4.6e9, 5e9]),
-      "limits: the Xbox Live records, and 100M and 5B for Master Deadline and Master Pacifism");
+    check(JSON.stringify(limits) === JSON.stringify([332e6, 4.6e9, 400e6, 212e6, 23.5e9, 92e6, 100e6, 4.6e9, 5e9, 2e9]),
+      "limits: the Xbox Live records, and 100M, 5B and 2B for Master Deadline, Master Pacifism and Ironman");
     const put = (body) => admin("/limits", { method: "PUT", body: JSON.stringify(body) });
     check((await put({ limits: [1, 2] })).status === 400, "a short list of limits is refused");
     check((await put({ limits: limits.map(() => 0) })).status === 400, "limits of 0 are refused");

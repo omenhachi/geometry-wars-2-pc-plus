@@ -94,6 +94,10 @@ std::atomic<bool> g_fire{false};
 std::atomic<bool> g_bomb{false};
 std::atomic<int32_t> g_stick{0};  // x in the low 16 bits, y in the high
 std::atomic<int64_t> g_pulse_until{0};
+// Tests only (test_pad.h): both sticks held, as four 16-bit axes (left x, y, right x, y).
+std::atomic<uint64_t> g_test_sticks{0};
+std::atomic<bool> g_test_sticks_on{false};
+std::atomic<int64_t> g_test_trigger_until{0};  // tests only: the right trigger (bomb) held until then
 std::atomic<uint16_t> g_pulse_buttons{0};
 std::atomic<bool> g_hide_cursor{false};  // the crosshair stands in for the cursor, or there is nothing to aim
 std::atomic<int64_t> g_mouse_fired{0};  // Clock ticks of the last mouse-aimed shot
@@ -213,6 +217,11 @@ REX_HOOK_RAW(__imp__XamInputGetState) {
     const uint16_t buttons = gw2::LoadBE16(base, pad) | g_pulse_buttons.load(std::memory_order_relaxed);
     gw2::StoreBE<uint16_t>(base, pad, buttons);
   }
+  if (now < g_test_trigger_until.load(std::memory_order_relaxed)) base[pad + 3] = 255;  // right trigger
+  if (g_test_sticks_on.load(std::memory_order_relaxed)) {
+    const uint64_t sticks = g_test_sticks.load(std::memory_order_relaxed);
+    for (uint32_t i = 0; i < 4; ++i) gw2::StoreBE<int16_t>(base, pad + 4 + i * 2, int16_t(sticks >> (16 * i)));
+  }
   if (now - g_override_time.load(std::memory_order_relaxed) >
       std::chrono::duration_cast<Clock::duration>(kOverrideTimeout).count()) {
     return;
@@ -228,6 +237,17 @@ REX_HOOK_RAW(__imp__XamInputGetState) {
 }
 
 namespace gw2::aim {
+void HoldTestSticks(int16_t lx, int16_t ly, int16_t rx, int16_t ry) {
+  g_test_sticks.store(uint64_t(uint16_t(lx)) | uint64_t(uint16_t(ly)) << 16 | uint64_t(uint16_t(rx)) << 32 |
+                          uint64_t(uint16_t(ry)) << 48,
+                      std::memory_order_relaxed);
+  g_test_sticks_on.store(true, std::memory_order_relaxed);
+}
+
+void PulseTestTrigger() {
+  g_test_trigger_until.store(Ticks(Clock::now() + kPulseLength), std::memory_order_relaxed);
+}
+
 void PulseButtons(uint16_t buttons) {
   g_pulse_buttons.store(buttons, std::memory_order_relaxed);
   g_pulse_until.store(Ticks(Clock::now() + kPulseLength), std::memory_order_relaxed);

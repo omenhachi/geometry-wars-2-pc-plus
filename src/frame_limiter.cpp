@@ -15,6 +15,7 @@
 #include "custom_modes.h"
 #include "demo.h"
 #include "guest_memory.h"
+#include "ironman.h"
 #include "visual_interpolation.h"
 
 namespace gw2 {
@@ -225,6 +226,7 @@ REX_HOOK_RAW(sub_820366A0) {
     __imp__sub_820366A0(ctx, base);
     gw2::custom_modes::AfterSimTick(base);
     gw2::demo::OnSimTick(base);
+    gw2::ironman::AfterSimTick(ctx, base);  // after the tick is counted: the next mode's round starts in the next
     gw2::VisualInterpolationSimulationTick(gw2::SecondsSinceEpoch(gw2::LimiterClock::now()),
                                            gw2::SimulationRemainder());
   }

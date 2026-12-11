@@ -41,7 +41,7 @@ void Tiers() {
   CHECK(TierFor(0, 18'626'515) == Tier::kGold);  // the user's Deadline best
   CHECK(TierFor(0, 122'864'815) == Tier::kMaster);
   CHECK(TierFor(4, 72'826'275) == Tier::kGold);
-  CHECK(TierFor(9, 1'000'000'000) == Tier::kNone);  // no such board
+  CHECK(TierFor(kAllBoards, 1'000'000'000) == Tier::kNone);  // no such board
   CHECK(NextTierScore(0, 18'626'515) == 25'000'000u);
   CHECK(!NextTierScore(0, 200'000'000));
   CHECK(TierName(Tier::kNeon) == "Neon");
@@ -293,6 +293,34 @@ void SaveFile() {
 
 // Master Pacifism (board 8) keeps its best beside the eight a save always had, so older builds still read the save:
 // `bests` stays 8 long, no bounty is ever on board 8, and nothing earned before is taken away.
+// Ironman (board 9): its best is kept beside Master Pacifism's, and the eight bests older builds read are untouched.
+void Ironman() {
+  State s;
+  FillBounties(s);
+  Run run;
+  run.mode = 0;
+  run.board = kIronmanBoard;
+  run.score = 12'000'000;
+  run.seconds = 600;
+  const Outcome o = Apply(s, run);
+  CHECK(o.new_best && BestOn(s, kIronmanBoard) == 12'000'000);
+  CHECK(s.extra_bests.at("ironman") == 12'000'000 && !s.extra_bests.contains("master-pacifism"));
+  for (const uint64_t b : s.bests) CHECK(b == 0);
+  CHECK(BoardName(kIronmanBoard) == "Ironman");
+  CHECK(TierOf(s, kIronmanBoard) == Tier::kSilver);
+  // Its time and runs go to no one mode (it begins in Deadline, but plays all six).
+  CHECK(s.life.modes[0].runs == 0 && s.life.modes[0].seconds == 0);
+  const auto back = Read(Write(s));
+  CHECK(back && *back == s && BestOn(*back, kIronmanBoard) == 12'000'000);
+  // No bounty is ever drawn on it.
+  for (int i = 0; i < 200; ++i) {
+    State b;
+    b.seed = uint64_t(i) * 7919;
+    FillBounties(b);
+    for (const auto& bounty : b.bounties) CHECK(bounty.board != kIronmanBoard);
+  }
+}
+
 void MasterPacifism() {
   State s;
   FillBounties(s);
@@ -362,6 +390,7 @@ int main() {
   RewardsUnlock();
   SaveFile();
   MasterPacifism();
+  Ironman();
   std::printf("progression_rules_tests: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

@@ -12,7 +12,8 @@ inline constexpr uint32_t kGameBoards = 6;             // 0 Deadline .. 5 King, 
 inline constexpr uint32_t kMasterDeadlineBoard = 6;
 inline constexpr uint32_t kMasterEvolvedBoard = 7;
 inline constexpr uint32_t kMasterPacifismBoard = 8;
-inline constexpr uint32_t kBoards = 9;
+inline constexpr uint32_t kIronmanBoard = 9;  // all six modes as one game (ironman.h); its runs begin in Deadline
+inline constexpr uint32_t kBoards = 10;
 
 // How the run being played counts (demo::HowRunCounts):
 //  - kOfficial: the game's own mode, on its own board, with achievements, unlocks and the profile;
@@ -41,6 +42,7 @@ constexpr uint32_t BaseMode(uint32_t board) {
     case kMasterDeadlineBoard: return 0;
     case kMasterEvolvedBoard: return 1;
     case kMasterPacifismBoard: return 4;
+    case kIronmanBoard: return 0;
     default: return board;
   }
 }

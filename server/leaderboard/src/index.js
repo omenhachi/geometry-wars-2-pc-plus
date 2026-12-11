@@ -21,8 +21,9 @@ import { announcePassed } from "./discord.js";
 import { handleLink } from "./link.js";
 
 // 0-5 the game's own modes (Deadline, Evolved, Sequence, Waves, Pacifism, King), then PC Plus's own Master modes:
-// 6 Master Deadline, 7 Master Evolved, 8 Master Pacifism (src/boards.h in the game).
-export const MODES = 9;
+// 6 Master Deadline, 7 Master Evolved, 8 Master Pacifism, 9 Ironman (src/boards.h in the game).
+export const MODES = 10;
+const IRONMAN = 9;
 const GAME_MODES = 6;
 const NAME = /^[A-Za-z0-9 _.\-]{1,15}$/;
 const TOKEN = /^[0-9a-f]{64}$/;
@@ -34,15 +35,15 @@ const BUILD = /^[a-z0-9][a-z0-9.\-]{0,23}$/;
 // score as the viewer's own, so every board needs 1.0.1 or newer.
 const MIN_VERSION = [1, 0, 1];
 const MASTER_MIN_VERSION = MIN_VERSION;
-// Each board's own minimum where it is newer than the rest: Master Pacifism came with 1.3.0.
-const BOARD_MIN_VERSION = { 8: [1, 3, 0] };
+// Each board's own minimum where it is newer than the rest: Master Pacifism came with 1.3.0, Ironman with 2.0.1.
+const BOARD_MIN_VERSION = { 8: [1, 3, 0], 9: [2, 0, 1] };
 function minimumFor(mode, minimum) {
   return BOARD_MIN_VERSION[mode] ?? minimum;
 }
 // Far above any real score: refused outright. Below it, scores past the review limit wait for a reviewer.
 export const MAX_SCORE = [
   100_000_000_000, 100_000_000_000, 100_000_000_000, 100_000_000_000, 100_000_000_000, 100_000_000_000,
-  100_000_000_000, 100_000_000_000, 100_000_000_000,
+  100_000_000_000, 100_000_000_000, 100_000_000_000, 100_000_000_000,
 ];
 // One submission per player this often. A one-ship Master run can end within seconds, Game Over screen and all, so
 // this stays short enough that no finished run is turned away.
@@ -60,6 +61,7 @@ export const REVIEW_LIMITS = [
   100_000_000, // Master Deadline: its own line (Xbox Live had no Master modes)
   4_600_000_000, // Master Evolved
   5_000_000_000, // Master Pacifism: its own line
+  2_000_000_000, // Ironman: its own line (PROVISIONAL, until real runs set it)
 ];
 // A board's top places hold only scores with proof: a kept replay, or a reviewer's approval. The rest wait below them.
 const REPLAY_REQUIRED_RANKS = 10;
@@ -76,9 +78,9 @@ const MAX_REPLAY_BYTES = 24 << 20;
 export const PIECE_BYTES = 1 << 20; // a D1 row holds at most 2 MB
 // The game's replay rules (kReplayRules in src/demo_file.h): a replay with others would play differently.
 const REPLAY_RULES = 1;
-export const MASTER_NAMES = { 6: "Master Deadline", 7: "Master Evolved", 8: "Master Pacifism" };
+export const MASTER_NAMES = { 6: "Master Deadline", 7: "Master Evolved", 8: "Master Pacifism", 9: "Ironman" };
 // The game mode each Master board is played in.
-export const MASTER_BASE = { 6: 0, 7: 1, 8: 4 };
+export const MASTER_BASE = { 6: 0, 7: 1, 8: 4, 9: 0 }; // Ironman's runs begin in Deadline
 
 export function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -173,11 +175,13 @@ async function submitScore(request, env, ctx) {
   return json({ id, best: best?.score ?? score, replay });
 }
 
-// Each board's review limit: the panel's, when it has set a whole valid list, else REVIEW_LIMITS.
+// Each board's review limit: the panel's, when it has set a whole valid list, else REVIEW_LIMITS. A list set before a
+// board was added keeps its values, and the new boards take REVIEW_LIMITS'.
 export async function reviewLimits(env) {
   const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'review_limits'").first();
   try {
-    const limits = row ? JSON.parse(row.value) : null;
+    let limits = row ? JSON.parse(row.value) : null;
+    if (Array.isArray(limits) && limits.length < MODES) limits = [...limits, ...REVIEW_LIMITS.slice(limits.length)];
     if (validLimits(limits)) return limits;
   } catch {}
   return REVIEW_LIMITS;
@@ -332,7 +336,8 @@ function readDemoHeader(bytes) {
     if (!magic.every((b, i) => bytes[i] === b)) return { refused: "not a replay" };
     at = 8;
     const format = u32();
-    if (format < 1 || format > 3) return { refused: "unknown replay format" };
+    // 4 keeps Sequence's music waits (2.0.1), 5 is an Ironman run; both after the header read here.
+    if (format < 1 || format > 5) return { refused: "unknown replay format" };
     if (u32() !== REPLAY_RULES) return { refused: "replay rules differ" };
     text(); // port version
     const game = text();
@@ -343,7 +348,7 @@ function readDemoHeader(bytes) {
     const flags = u32();
     const custom = format >= 2 && (flags & 2) !== 0 ? text() : null;
     if (!/^[0-9A-Fa-f]{64}$/.test(game)) return { refused: "bad game hash" };
-    return { mode, score, cheats: (flags & 1) !== 0, custom, game: game.toUpperCase() };
+    return { mode, score, cheats: (flags & 1) !== 0, custom, ironman: (flags & 4) !== 0, game: game.toUpperCase() };
   } catch {
     return { refused: "damaged replay" };
   }
@@ -369,7 +374,9 @@ async function uploadReplay(request, env, mode) {
   if (demo.refused) return error(400, demo.refused);
   if (demo.cheats) return error(400, "a run with cheats on");
   const base = MASTER_BASE[mode] ?? mode;
-  if (demo.mode !== base || (MASTER_NAMES[mode] ?? null) !== demo.custom) return error(400, "a replay of another mode");
+  if (demo.mode !== base || (MASTER_NAMES[mode] ?? null) !== demo.custom || demo.ironman !== (mode === IRONMAN)) {
+    return error(400, "a replay of another mode");
+  }
 
   const now = Math.floor(Date.now() / 1000);
   const pieces = Math.ceil(bytes.length / PIECE_BYTES);
@@ -513,13 +520,13 @@ export default {
 async function route(request, env, url, ctx) {
   try {
     if (url.pathname === "/v1/scores" && request.method === "POST") return await submitScore(request, env, ctx);
-    const board = /^\/v1\/boards\/(\d)$/.exec(url.pathname);
+    const board = /^\/v1\/boards\/(\d{1,2})$/.exec(url.pathname);
     if (board && request.method === "GET") return await readBoard(Number(board[1]), url, env);
     if (url.pathname === "/v1/players" && request.method === "DELETE") return await deletePlayer(request, env);
     if (url.pathname === "/v1/replays/wanted" && request.method === "POST") return await wantedReplays(request, env);
-    const upload = /^\/v1\/replays\/(\d)$/.exec(url.pathname);
+    const upload = /^\/v1\/replays\/(\d{1,2})$/.exec(url.pathname);
     if (upload && request.method === "POST") return await uploadReplay(request, env, Number(upload[1]));
-    const replay = /^\/v1\/replays\/(\d)\/([0-9a-f]{16})$/.exec(url.pathname);
+    const replay = /^\/v1\/replays\/(\d{1,2})\/([0-9a-f]{16})$/.exec(url.pathname);
     if (replay && request.method === "GET") return await downloadReplay(env, Number(replay[1]), replay[2]);
     if (url.pathname.startsWith("/v1/admin/")) return await handleAdmin(request, env, url, ctx);
     if (url.pathname.startsWith("/v1/link/") || url.pathname.startsWith("/v1/pilot/") || url.pathname === "/v1/me") {

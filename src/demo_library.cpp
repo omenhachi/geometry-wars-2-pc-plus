@@ -75,7 +75,7 @@ std::string_view ModeSlug(uint32_t mode) {
   return mode < std::size(kSlugs) ? kSlugs[mode] : "unknown";
 }
 
-std::string FileName(uint32_t mode, uint64_t score, int64_t recorded_at) {
+std::string FileName(uint32_t mode, uint64_t score, int64_t recorded_at, bool ironman) {
   const std::time_t t = std::time_t(recorded_at);
   std::tm utc{};
 #if defined(_WIN32)
@@ -85,7 +85,8 @@ std::string FileName(uint32_t mode, uint64_t score, int64_t recorded_at) {
 #endif
   char stamp[32];
   std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &utc);
-  return std::string(stamp) + "-" + std::string(ModeSlug(mode)) + "-" + std::to_string(score) + kExtension;
+  const std::string_view slug = ironman ? std::string_view("ironman") : ModeSlug(mode);
+  return std::string(stamp) + "-" + std::string(slug) + "-" + std::to_string(score) + kExtension;
 }
 
 std::set<std::string> ParseFavourites(std::string_view text) {

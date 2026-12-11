@@ -100,10 +100,12 @@ uint64_t SelectedLeaderboardXuid(const uint8_t* base) {
 bool CreateStatsEnumerator(PPCContext& ctx, uint8_t* base, StatsQuery::Kind kind) {
   Services* services = Active();
   if (!services || ctx.r3.u32 != 0) return false;
-  // A Master mode's board for its base mode's view: in a Master run, or opened from the Master page.
+  // A Master mode's board for its base mode's view (Ironman's for every view): in a Master run, or opened from the
+  // Master page.
   const std::optional<gw2::custom_modes::Board> own = gw2::custom_modes::OwnBoard();
   const auto source = [own](uint32_t view) {
-    return own && view == own->base ? own->board : gw2::master_page::LeaderboardSource(view);
+    const std::optional<uint32_t> board = own ? own->For(view) : std::nullopt;
+    return board ? *board : gw2::master_page::LeaderboardSource(view);
   };
   const bool ranked = kind == StatsQuery::Kind::kRanked;
   const uint64_t pivot = ranked ? ctx.r4.u32 : ctx.r4.u64;
@@ -353,7 +355,8 @@ REX_HOOK_RAW(sub_820955D0) {
                    return board ? online::PickNearby(*board, my_score, local_xuid) : Nearby{};
                  },
                  [own](uint32_t view) {
-                   return own && view == own->base ? own->board : gw2::master_page::LeaderboardSource(view);
+                   const std::optional<uint32_t> board = own ? own->For(view) : std::nullopt;
+                   return board ? *board : gw2::master_page::LeaderboardSource(view);
                  });
 }
 

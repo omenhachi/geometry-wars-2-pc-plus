@@ -28,13 +28,15 @@ constexpr std::array<std::array<uint64_t, kTopTier>, kAllBoards> kTiers = {{
     {250'000, 1'000'000, 5'000'000, 15'000'000, 50'000'000},                // Master Deadline
     {500'000, 2'000'000, 8'000'000, 25'000'000, 50'000'000},                // Master Evolved
     {500'000, 3'000'000, 15'000'000, 50'000'000, 150'000'000},              // Master Pacifism (from the user's first runs)
+    {2'000'000, 10'000'000, 50'000'000, 250'000'000, 1'000'000'000},        // Ironman (PROVISIONAL: set from real runs)
 }};
 
 constexpr std::string_view kBoardNames[kAllBoards] = {"Deadline",        "Evolved",        "Sequence",
                                                       "Waves",           "Pacifism",       "King",
-                                                      "Master Deadline", "Master Evolved", "Master Pacifism"};
+                                                      "Master Deadline", "Master Evolved", "Master Pacifism",
+                                                      "Ironman"};
 // The names the boards after kBoards keep their bests under, in the save's extra_bests.
-constexpr std::string_view kExtraBestNames[kAllBoards - kBoards] = {"master-pacifism"};
+constexpr std::string_view kExtraBestNames[kAllBoards - kBoards] = {"master-pacifism", "ironman"};
 
 // kTier's board for "any Master board".
 constexpr uint32_t kAnyMasterBoard = 255;
@@ -421,8 +423,8 @@ Outcome Apply(State& state, const Run& run) {
     }
   }
 
-  // Lifetime totals.
-  if (run.mode < kModes) {
+  // Lifetime totals. An Ironman run plays all six modes, so it adds to the whole life but to no one mode's.
+  if (run.mode < kModes && run.board != kIronmanBoard) {
     ModeTotals& m = state.life.modes[run.mode];
     ++m.runs;
     m.seconds += std::max(run.seconds, 0.0);

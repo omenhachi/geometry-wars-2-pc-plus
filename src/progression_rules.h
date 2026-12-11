@@ -18,13 +18,14 @@
 
 namespace gw2::progression {
 
-// The leaderboards (boards.h): 0 Deadline .. 5 King, 6 Master Deadline, 7 Master Evolved, 8 Master Pacifism.
+// The leaderboards (boards.h): 0 Deadline .. 5 King, 6 Master Deadline, 7 Master Evolved, 8 Master Pacifism, 9 Ironman.
 // A save keeps the first kBoards in `bests`, and bounties are only ever drawn on them: builds before 1.3 refuse a save
 // with any other count, or with a bounty on a board they don't know, so this stays 8 for good. Boards after them keep
 // their bests in `extra_bests`, which older builds ignore.
 inline constexpr uint32_t kBoards = 8;
 inline constexpr uint32_t kMasterPacifismBoard = 8;
-inline constexpr uint32_t kAllBoards = 9;
+inline constexpr uint32_t kIronmanBoard = 9;
+inline constexpr uint32_t kAllBoards = 10;
 inline constexpr uint32_t kModes = 6;
 inline constexpr uint32_t kSequence = 2;
 inline constexpr int32_t kSequenceLevels = 20;

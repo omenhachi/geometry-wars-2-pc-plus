@@ -45,6 +45,8 @@
 #include <trg/platform.h>
 
 #include "custom_modes.h"
+#include "ironman.h"
+#include "ironman_rules.h"
 #include "guest_memory.h"
 #include "launcher_platform.h"
 #include "launcher_settings.h"
@@ -654,7 +656,8 @@ class CustomModesMenu final : public rex::ui::ImGuiDialog {
     return Drawable(line);
   }
 
-  // While a custom mode plays: its title card as each round begins, then a tag at the bottom.
+  // While a custom mode plays: its title card as each round begins, then a tag at the bottom. In Ironman each mode's
+  // round is a new round, so each mode's name fades in over play as it begins.
   void DrawPlaying(ImGuiIO& io) {
     const std::optional<custom_modes::Current> current = custom_modes::Active();
     if (!current || current->round == 0) {
@@ -671,6 +674,24 @@ class CustomModesMenu final : public rex::ui::ImGuiDialog {
     ImDrawList* draw = ImGui::GetForegroundDrawList();
     const rules::Mode& m = current->mode;
     const double t = now - card_start_;
+    if (current->ironman) {
+      const size_t leg = std::min(ironman::Leg(), ironman::kLastLeg);
+      rules::Mode shown = m;
+      shown.name = BaseName(ironman::kLegs[leg]);
+      shown.rules = rules::Rules{};
+      shown.rules.base = ironman::kLegs[leg];
+      const std::string of = std::format("{}  {} of {}", m.name, leg + 1, ironman::kLegs.size());
+      DrawBombRings(draw, io, u);
+      if (t < kCardIn + kCardHold + kCardOut) {
+        DrawCard(draw, io, u, shown, current->replay, t, of, leg > 0);
+        return;
+      }
+      custom_modes::Current tag = *current;
+      tag.mode.name = std::format("{}  {}", of, shown.name);
+      DrawTag(draw, io, u, tag);
+      return;
+    }
+    DrawBombRings(draw, io, u);
     if (t < kCardIn + kCardHold + kCardOut) {
       DrawCard(draw, io, u, m, current->replay, t);
       return;
@@ -678,29 +699,48 @@ class CustomModesMenu final : public rex::ui::ImGuiDialog {
     DrawTag(draw, io, u, *current);
   }
 
-  void DrawCard(ImDrawList* draw, ImGuiIO& io, float u, const rules::Mode& m, bool replay, double t) {
+  // The bombs where the HUD shows none (custom_mode_rules.h HudShowsBombs): the game's bomb rings, under the multiplier.
+  void DrawBombRings(ImDrawList* draw, ImGuiIO& io, float u) {
+    const int bombs = custom_modes::HudBombs();
+    if (bombs <= 0) return;
+    const float ch = std::min(io.DisplaySize.x, io.DisplaySize.y * 16.0f / 9.0f) * 9.0f / 16.0f;
+    const float top = (io.DisplaySize.y - ch) * 0.5f;
+    const float r = u * 1.45f, gap = u * 4.2f;
+    const float y = top + u * 16.0f;
+    float x = io.DisplaySize.x * 0.5f - gap * float(bombs - 1) * 0.5f;
+    for (int i = 0; i < bombs; ++i, x += gap) {
+      draw->AddCircle(ImVec2(x, y), r * 1.6f, Theme(0.0, 0.18f), 24, u * 0.9f);  // glow
+      draw->AddCircle(ImVec2(x, y), r, Theme(), 24, std::max(1.5f, u * 0.28f));
+      draw->AddCircleFilled(ImVec2(x, y), r * 0.3f, Theme(), 12);
+    }
+  }
+
+  // `sub`, when given, is written under the name in place of the base mode and author.
+  void DrawCard(ImDrawList* draw, ImGuiIO& io, float u, const rules::Mode& m, bool replay, double t,
+                const std::string& sub_text = {}, bool calm = false) {
     const float in = float(std::clamp(t / kCardIn, 0.0, 1.0));
     const float out = float(std::clamp((t - kCardIn - kCardHold) / kCardOut, 0.0, 1.0));
     const float ease_in = 1.0f - (1.0f - in) * (1.0f - in);
     const float alpha = ease_in * (1.0f - out);
     const float cy = io.DisplaySize.y * (0.30f - 0.22f * out * out);  // above the ship as it spawns
     const float size = u * 9.0f * (1.25f - 0.25f * ease_in) * (1.0f - 0.5f * out);
-    // A band across the screen, a flash as it lands.
+    // A band across the screen, a flash as it lands. `calm` (a mode change in the middle of Ironman's play): a lighter
+    // band and no flash, so the enemies spawning under it stay in sight.
     const float band = size * 2.6f;
     draw->AddRectFilled(ImVec2(0, cy - band * 0.5f), ImVec2(io.DisplaySize.x, cy + band * 0.5f),
-                        Rgba(0.01f, 0.01f, 0.04f, 0.72f * alpha));
+                        Rgba(0.01f, 0.01f, 0.04f, (calm ? 0.3f : 0.72f) * alpha));
     draw->AddLine(ImVec2(0, cy - band * 0.5f), ImVec2(io.DisplaySize.x, cy - band * 0.5f), Theme(0.0, alpha), u * 0.3f);
     draw->AddLine(ImVec2(0, cy + band * 0.5f), ImVec2(io.DisplaySize.x, cy + band * 0.5f), Theme(0.3, alpha), u * 0.3f);
     const float flash = float(std::max(0.0, 1.0 - t / (kCardIn * 2.0)));
-    if (flash > 0) draw->AddRectFilled(ImVec2(0, 0), io.DisplaySize, Rgba(1, 1, 1, 0.18f * flash));
+    if (flash > 0 && !calm) draw->AddRectFilled(ImVec2(0, 0), io.DisplaySize, Rgba(1, 1, 1, 0.18f * flash));
     const std::string& name = m.name;  // small capitals, as the game writes its own headings
     const float w = line_font::GameWidth(name, size);
     const ImVec2 at((io.DisplaySize.x - w) * 0.5f, cy - size * 0.75f);
     line_font::GameText(draw, ImVec2(at.x, at.y), size, name, Theme(0.0, alpha * 0.25f), std::max(2.0f, size * 0.11f));
     line_font::GameText(draw, at, size, name, Theme(0.0, alpha), std::max(1.5f, size * 0.07f));
     const float sub = size * 0.28f;
-    std::string by = std::string(replay ? "Replay  " : "") + BaseName(m.rules.base);
-    if (!m.author.empty()) by += "  by " + m.author;
+    std::string by = std::string(replay ? "Replay  " : "") + (sub_text.empty() ? BaseName(m.rules.base) : sub_text);
+    if (!m.author.empty() && sub_text.empty()) by += "  by " + m.author;
     line_font::GameText(draw, ImVec2((io.DisplaySize.x - line_font::GameWidth(by, sub)) * 0.5f, cy + size * 0.45f), sub, by,
                     Rgba(1, 1, 1, 0.85f * alpha), std::max(1.0f, sub * 0.07f));
     // The rules flash in one by one.

@@ -43,7 +43,8 @@ std::optional<std::string> FindRun(const std::vector<Entry>& entries, uint32_t m
                                    uint64_t score);
 
 // "20261023-053012-pacifism-72826275.gw2demo" (UTC), so names sort by time and say what they hold.
-std::string FileName(uint32_t mode, uint64_t score, int64_t recorded_at);
+// `ironman`: named for the run ("ironman"), not the mode it began in.
+std::string FileName(uint32_t mode, uint64_t score, int64_t recorded_at, bool ironman = false);
 std::string_view ModeSlug(uint32_t mode);
 
 std::set<std::string> ParseFavourites(std::string_view text);

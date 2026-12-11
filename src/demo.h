@@ -45,6 +45,8 @@ struct ReplayStatus {
   bool out_of_step = false;
   uint32_t out_of_step_tick = 0;
   bool stopped = false;  // the viewer stopped it: the rest of the round is theirs, and counts for nothing
+  // A Sequence replay recorded before 2.0.1, which kept no music waits: it drifts at its first level change.
+  bool before_music_waits = false;
 };
 ReplayStatus Status();
 
@@ -59,6 +61,8 @@ void AfterPadPoll(uint8_t* base);
 void StartRequested(PPCContext& ctx, uint8_t* base);
 // Player::Fire, with the aim direction it is about to use.
 void OnFire(uint8_t* base, uint32_t player, uint32_t direction);
+// One of Sequence's checks of the music position (seconds): recorded, or answered from the replay.
+float OnMusicCheck(uint8_t* base, float position);
 // The run finished (run_stats_hooks.cpp): a recording is saved.
 void OnRunEnd(const uint8_t* base);
 
