@@ -55,6 +55,11 @@ console.log("master modes");
   check((await score(iron, "Iron", 9, 5678, { version: "2.0.0" })).status === 426, "an Ironman score before 2.0.1 is refused");
   check((await score(iron, "Iron", 9, 5678, { version: "2.0.1" })).status === 200, "a 2.0.1 one is accepted");
   check((await board(9)).body.rows.some((row) => row.score === 5678), "board 9 lists it");
+  // Ironman has no ceiling and no review line: a score far past every other board's is taken as it is.
+  const huge = 3_000_000_000_000;
+  const titan = await score(token(), "Titan", 9, huge, { version: "2.0.1" });
+  check(titan.status === 200 && titan.body.best === huge && !titan.body.review, "an Ironman score of 3 trillion is taken, unreviewed");
+  check((await board(9)).body.rows.some((row) => row.score === huge), "and listed");
 }
 
 console.log("submission");
@@ -271,8 +276,8 @@ console.log("replays");
 
     // The limits are the panel's to change.
     const limits = (await (await admin("/reviews")).json()).limits;
-    check(JSON.stringify(limits) === JSON.stringify([332e6, 4.6e9, 400e6, 212e6, 23.5e9, 92e6, 100e6, 4.6e9, 5e9, 2e9]),
-      "limits: the Xbox Live records, and 100M, 5B and 2B for Master Deadline, Master Pacifism and Ironman");
+    check(JSON.stringify(limits) === JSON.stringify([332e6, 4.6e9, 400e6, 212e6, 23.5e9, 92e6, 100e6, 4.6e9, 5e9, Number.MAX_SAFE_INTEGER]),
+      "limits: the Xbox Live records, 100M and 5B for Master Deadline and Master Pacifism, and none for Ironman");
     const put = (body) => admin("/limits", { method: "PUT", body: JSON.stringify(body) });
     check((await put({ limits: [1, 2] })).status === 400, "a short list of limits is refused");
     check((await put({ limits: limits.map(() => 0) })).status === 400, "limits of 0 are refused");

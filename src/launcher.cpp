@@ -74,6 +74,17 @@ constexpr uint32_t kIntelVendorId = 0x8086;
 constexpr char kDiscordUrl[] = "https://discord.gg/ZJtcwYPN7";
 constexpr char kKofiUrl[] = "https://ko-fi.com/zanmato";
 constexpr std::string_view kKofiText = "SUPPORT THE DEVS ON KO-FI";
+// A shout-out under the Ko-fi line: a game hand-made by a friend from the server, and where to get it.
+constexpr std::string_view kFriendGameText = "HANDMADE BY A FRIEND OF THE SERVER: PEWPEW LIVE 2";
+struct FriendGameLink {
+  std::string_view text;
+  const char* url;
+};
+constexpr FriendGameLink kFriendGameLinks[] = {
+    {"STEAM", "https://store.steampowered.com/app/5493110/PewPew_Live_2/"},
+    {"IPHONE (FREE, NO ADS)", "https://apps.apple.com/us/app/pewpew-live/id1556977519"},
+    {"IPHONE (PAID)", "https://apps.apple.com/us/app/pewpew-live-2/id6599859335"},
+};
 constexpr char kDiscordText[] = "   \xC2\xB7   DISCORD";
 constexpr char kAuthorText[] = "BY OMENHACHI";
 // PC Plus builds on saulob's port, credited beside the author.
@@ -551,6 +562,27 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     if (hovered) draw->AddLine(ImVec2(text_x, p1.y - 1.0f * scale), ImVec2(at.x + w, p1.y - 1.0f * scale), pink, 1.5f * scale);
   }
 
+  // Under the Ko-fi line: the friend's game, then its stores as links that light up under the mouse, as Ko-fi's does.
+  static void DrawFriendGame(ImDrawList* draw, ImVec2 at, float scale) {
+    const float h = 10.0f * scale;
+    const float stroke = std::max(1.1f, h * 0.09f);
+    const ImU32 cyan = ImGui::ColorConvertFloat4ToU32(ImVec4(0.35f, 0.9f, 1.0f, 0.85f));
+    float x = at.x + line_font::Draw(draw, at, h, kFriendGameText, cyan, stroke) + 14.0f * scale;
+    for (const FriendGameLink& link : kFriendGameLinks) {
+      const float w = line_font::Width(link.text, h);
+      const ImVec2 p0(x - 4.0f * scale, at.y - 4.0f * scale), p1(x + w + 4.0f * scale, at.y + h + 4.0f * scale);
+      const bool hovered = ImGui::IsMouseHoveringRect(p0, p1, false);
+      if (hovered) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) trg::OpenUrl(link.url);
+      }
+      const ImU32 colour = ImGui::ColorConvertFloat4ToU32(hovered ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f) : ImVec4(0.6f, 1.0f, 1.0f, 0.95f));
+      line_font::Draw(draw, ImVec2(x, at.y), h, link.text, colour, stroke);
+      draw->AddLine(ImVec2(x, p1.y - 1.0f * scale), ImVec2(x + w, p1.y - 1.0f * scale), colour, (hovered ? 1.5f : 0.8f) * scale);
+      x += w + 18.0f * scale;
+    }
+  }
+
   trg::LauncherConfig MakeConfig() {
     trg::LauncherConfig c;
     c.settings = &settings_;
@@ -567,7 +599,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       const float y = pos.y + (size - height) * 0.5f;
       const float end = line_font::Draw(draw, ImVec2(pos.x, y), height, kTitle, ImGui::ColorConvertFloat4ToU32(kAccent),
                                         std::max(2.0f, height * 0.075f));
-      DrawKofi(draw, ImVec2(pos.x, pos.y + size * 1.15f + 16.0f * scale * 1.55f), scale);
+      const float kofi_y = pos.y + size * 1.15f + 16.0f * scale * 1.55f;
+      DrawKofi(draw, ImVec2(pos.x, kofi_y), scale);
+      DrawFriendGame(draw, ImVec2(pos.x, kofi_y + 19.0f * scale), scale);
       // The player's leaderboard name after the title, on every page, as the boards would show it.
       const std::string name = online::ValidName(settings_.Get(kPlayerNameKey));
       if (name.empty()) return;

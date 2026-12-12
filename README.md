@@ -193,6 +193,14 @@ Technical notes: [launcher](docs/launcher.md), [package analysis](docs/package-a
 
 If the game won't start or crashes, please [open an issue](https://github.com/omenhachi/geometry-wars-2-pc-plus/issues) with the newest `geometry_wars_retro_evolved_2_*.log` from the `logs` folder, and say what you were doing when it happened. You can also ask on the [Discord](https://discord.gg/ZJtcwYPN7).
 
+## Check out PewPew Live 2
+
+Hand-made by a friend of the server. Check it out!
+
+- [PewPew Live 2 on Steam](https://store.steampowered.com/app/5493110/PewPew_Live_2/)
+- [PewPew Live on iPhone](https://apps.apple.com/us/app/pewpew-live/id1556977519) (free, no ads)
+- [PewPew Live 2 on iPhone](https://apps.apple.com/us/app/pewpew-live-2/id6599859335) (paid)
+
 ## Credits
 
 - [saulob](https://github.com/saulob), for the [original PC port](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled) that PC Plus is built on: the recompilation, runtime patches, launcher, installer, offline Xbox Live, high frame rates and much more

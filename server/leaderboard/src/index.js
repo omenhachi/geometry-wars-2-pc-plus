@@ -40,10 +40,12 @@ const BOARD_MIN_VERSION = { 8: [1, 3, 0], 9: [2, 0, 1] };
 function minimumFor(mode, minimum) {
   return BOARD_MIN_VERSION[mode] ?? minimum;
 }
-// Far above any real score: refused outright. Below it, scores past the review limit wait for a reviewer.
+// Far above any real score: refused outright. Below it, scores past the review limit wait for a reviewer. Ironman has
+// no ceiling (the game keeps its running total in 64 bits): nobody knows yet how high a run of all six can go.
+const NO_LIMIT = Number.MAX_SAFE_INTEGER;
 export const MAX_SCORE = [
   100_000_000_000, 100_000_000_000, 100_000_000_000, 100_000_000_000, 100_000_000_000, 100_000_000_000,
-  100_000_000_000, 100_000_000_000, 100_000_000_000, 100_000_000_000,
+  100_000_000_000, 100_000_000_000, 100_000_000_000, NO_LIMIT,
 ];
 // One submission per player this often. A one-ship Master run can end within seconds, Game Over screen and all, so
 // this stays short enough that no finished run is turned away.
@@ -61,7 +63,7 @@ export const REVIEW_LIMITS = [
   100_000_000, // Master Deadline: its own line (Xbox Live had no Master modes)
   4_600_000_000, // Master Evolved
   5_000_000_000, // Master Pacifism: its own line
-  2_000_000_000, // Ironman: its own line (PROVISIONAL, until real runs set it)
+  NO_LIMIT, // Ironman: no line, so no run waits for a reviewer (its top places still need a replay)
 ];
 // A board's top places hold only scores with proof: a kept replay, or a reviewer's approval. The rest wait below them.
 const REPLAY_REQUIRED_RANKS = 10;
