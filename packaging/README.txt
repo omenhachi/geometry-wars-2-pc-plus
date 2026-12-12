@@ -101,6 +101,11 @@ PLAYING
 - PC Plus 2.0 plays on a newer, smoother engine. If it gives you trouble, turn
   on "Classic Engine" on the launcher's Play page to play on the older one. Your
   save, scores and settings are the same either way.
+- Keep PC Plus in a folder whose path uses only plain English letters, numbers
+  and spaces (for example C:\Games\GW2 PC Plus). A folder with accented or
+  non-Latin letters anywhere in its path, such as "Café" or a Windows user name
+  like "José", stops the game reading its settings or starting at all. If that
+  happens, move the whole folder somewhere plainer.
 
 
 WHERE THINGS ARE

@@ -400,6 +400,11 @@ REX_HOOK_RAW(sub_820826D8) {
     g_shown_board.store(gw2::master_page::LeaderboardSource(view), std::memory_order_relaxed);
     NoteLeaderboardRows(base, gw2::master_page::LeaderboardSource(view));
   }
+  // Page two's names: its tiles and its leaderboard titles say Master Deadline, ..., Ironman.
+  if (const std::optional<uint32_t> master = gw2::master_page::Text(id)) {
+    ctx.r3.u64 = *master;
+    return;
+  }
   __imp__sub_820826D8(ctx, base);
   if (id == kViewGamerCardTextId && online::Enabled() &&
       online::ReplayIdFor(g_shown_board.load(std::memory_order_relaxed), SelectedLeaderboardXuid(base))) {
