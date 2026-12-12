@@ -75,7 +75,7 @@ constexpr char kDiscordUrl[] = "https://discord.gg/ZJtcwYPN7";
 constexpr char kKofiUrl[] = "https://ko-fi.com/zanmato";
 constexpr std::string_view kKofiText = "SUPPORT THE DEVS ON KO-FI";
 // A shout-out under the Ko-fi line: a game hand-made by a friend from the server, and where to get it.
-constexpr std::string_view kFriendGameText = "HANDMADE BY A FRIEND OF THE SERVER: PEWPEW LIVE 2";
+constexpr std::string_view kFriendGameText = "PEWPEW LIVE 2: HANDMADE BY A FRIEND OF THE SERVER";
 struct FriendGameLink {
   std::string_view text;
   const char* url;

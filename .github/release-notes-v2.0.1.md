@@ -40,4 +40,4 @@ You need Windows 10 or 11 (64-bit), a DirectX 12 graphics card and the latest Mi
 
 | File | SHA-256 |
 | --- | --- |
-| `GeometryWarsRetroEvolved2-v2.0.1-windows-x64.zip` | `d07b253c24dc122e18e9d21c252f5dc1ed2b98b7b895beb4430f52acc8aa3e07` |
+| `GeometryWarsRetroEvolved2-v2.0.1-windows-x64.zip` | `3177d863639d2c34aaa07fb83c3f3a5f0062ecc583f887416195acc8c6a506e8` |
